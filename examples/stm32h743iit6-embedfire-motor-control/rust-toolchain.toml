@@ -1,0 +1,5 @@
+[toolchain]
+channel    = "stable"
+components = ["rust-src"]
+# Cortex-M4F and Cortex-M7F (with FPU)
+targets = ["thumbv7em-none-eabihf"]

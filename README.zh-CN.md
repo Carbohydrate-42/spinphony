@@ -42,6 +42,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 | `core` | `DynamicSystem` trait、`FrequencyDivider`、`ExecutionLimiter` |
 | `examples/motor_singing` | 振荡器、旋律播放器、MIDI 频率表、《D 大调卡农》示例（已移出主库） |
 | `examples/esp32-dengfocv4` | ESP32 + embassy FOC 示例（独立 crate，使用 esp 工具链构建） |
+| `examples/stm32h743iit6-embedfire-motor-control` | STM32H743 + embassy FOC 示例（独立 crate） |
 
 ## 使用示例
 
