@@ -1,7 +1,8 @@
-use crate::algorithm::field_oriented_control::FieldOrientedControl;
-use crate::controller::pid_controller::{PIDController, PIDControllerParam};
+use crate::control::pid_controller::{PIDController, PIDControllerParam};
 use crate::core::dynamic_system::DynamicSystem;
 use crate::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
+use crate::math::angle::Angle;
+use crate::math::transforms::CoordinateTransform;
 
 pub struct PhaseLockLoopAngleObserverParam {
 	pub pid_param: PIDControllerParam,
@@ -23,7 +24,6 @@ pub struct PhaseLockLoopAngleObserverOutput {
 }
 
 pub struct PhaseLockLoopAngleObserver {
-	param: PhaseLockLoopAngleObserverParam,
 	input: PhaseLockLoopAngleObserverInput,
 	state: PhaseLockLoopAngleObserverState,
 
@@ -45,7 +45,6 @@ impl DynamicSystem for PhaseLockLoopAngleObserver {
 		let integral_limit = param.pid_param.integral_limit;
 
 		Self {
-			param,
 			input: PhaseLockLoopAngleObserverInput {
 				e_alpha: 0.0,
 				e_beta: 0.0,
@@ -74,29 +73,27 @@ impl DynamicSystem for PhaseLockLoopAngleObserver {
 	fn update(&mut self, dt: f32) {
 		let s = &mut self.state;
 		let i = &self.input;
-		///
-		/// Ed = Eα cosθ + Eβ sinθ
-		///
-		/// |E| = √(Eα² + Eβ²)
-		///
-		/// Back-EMF magnitude |E| ∝ ω
-		///
-		/// Ed = |E| * sin(θ_error)
-		///
-		/// small angle:
-		/// sin(θ_error) ≈ θ_error
-		///
-		/// -> ed ≈ |E| * θ_error
-		///
-		/// -> θ_error ≈ ed / |E|
-		///
-		/// ignore |E|
-		///
-		/// -> θ_error ≈ ed
-		///
+		// Ed = Eα cosθ + Eβ sinθ
+		//
+		// |E| = √(Eα² + Eβ²)
+		//
+		// Back-EMF magnitude |E| ∝ ω
+		//
+		// Ed = |E| * sin(θ_error)
+		//
+		// small angle:
+		// sin(θ_error) ≈ θ_error
+		//
+		// -> ed ≈ |E| * θ_error
+		//
+		// -> θ_error ≈ ed / |E|
+		//
+		// ignore |E|
+		//
+		// -> θ_error ≈ ed
 		let e_d = 0.0;
 		// adopting park-transform to Back-EMF
-		let (e_d_est, _) = FieldOrientedControl::park(i.e_alpha, i.e_beta, s.electrical_angle);
+		let (e_d_est, _) = CoordinateTransform::park(i.e_alpha, i.e_beta, s.electrical_angle);
 		// θ_error
 		let theta_error = e_d - e_d_est;
 
@@ -109,7 +106,7 @@ impl DynamicSystem for PhaseLockLoopAngleObserver {
 		s.electrical_velocity = self.low_pass1pole.output();
 
 		s.electrical_angle += dt * s.electrical_velocity;
-		s.electrical_angle = FieldOrientedControl::wrap_to_pi(s.electrical_angle);
+		s.electrical_angle = Angle::wrap_to_pi(s.electrical_angle);
 	}
 
 	fn output(&self) -> Self::Output {

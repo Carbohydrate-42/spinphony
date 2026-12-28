@@ -1,5 +1,4 @@
-use crate::core::music_note::Note;
-use defmt::debug;
+use crate::music::music_note::Note;
 
 pub struct MelodyPlayer<'a> {
 	notes: &'a [Note],
@@ -37,11 +36,7 @@ impl<'a> MelodyPlayer<'a> {
 			if self.index >= self.notes.len() {
 				self.finished = true;
 			} else {
-				debug!(
-					"Playing note : frequency {} duration {}",
-					self.notes[self.index].freq,
-					self.notes[self.index].duration
-				);
+				// 播放下一音符
 				self.time_left = self.notes[self.index].duration;
 			}
 		}

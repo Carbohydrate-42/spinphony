@@ -66,9 +66,12 @@ impl DynamicSystem for VoltageFrequencyLauncher {
     type Output = VoltageFrequencyLauncherOutput;
 
     fn new(param: Self::Param) -> Self {
-		// todo : find a better way to use vf_launcher, now here is temporary
-        debug_assert!(param.ramp_time >= 0.0);
-        let acceleration = (param.velocity_end - param.velocity_start) / param.ramp_time;
+    	// todo : find a better way to use vf_launcher, now here is temporary
+        let acceleration = if param.ramp_time > 0.0 {
+            (param.velocity_end - param.velocity_start) / param.ramp_time
+        } else {
+            0.0
+        };
         let velocity = param.velocity_start;
 
         Self {
@@ -83,7 +86,7 @@ impl DynamicSystem for VoltageFrequencyLauncher {
     }
 
     fn set_input(&mut self, input: Self::Input) {
-        todo!()
+        let _ = input;
     }
 
     fn update(&mut self, dt: f32) {

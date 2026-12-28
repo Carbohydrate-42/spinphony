@@ -1,6 +1,6 @@
-use crate::algorithm::field_oriented_control::FieldOrientedControl;
 use crate::core::dynamic_system::DynamicSystem;
 use crate::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
+use crate::math::angle::Angle;
 
 pub struct AngularVelocityCalculatorParam {
 	pub low_pass1_pole_param: LowPass1PoleParam
@@ -56,7 +56,7 @@ impl DynamicSystem for AngularVelocityCalculator {
 	}
 
 	fn update(&mut self, dt: f32) {
-		let angle_delta = FieldOrientedControl::angle_diff(self.input, self.state.angle_prev);
+		let angle_delta = Angle::diff(self.input, self.state.angle_prev);
 		self.state.angle_sum += angle_delta;
 
 		self.state.angular_velocity = angle_delta / dt;

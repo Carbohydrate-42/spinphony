@@ -6,9 +6,9 @@
 
 > **注意：** 这个库还处于非常早期的阶段 —— 当前只是一个个人兴趣驱动的项目，有空之后会继续更新 😀
 
-Spinphony 专为裸机嵌入式目标设计：无堆分配，基于 [`libm`](https://crates.io/crates/libm) 的 `f32` 数学运算，日志使用 [`defmt`](https://crates.io/crates/defmt)。所有组件都实现统一的 `DynamicSystem` trait，因此控制器、观测器和滤波器可以以相同的方式组合使用。
+Spinphony 专为裸机嵌入式目标设计：无堆分配，基于 [`libm`](https://crates.io/crates/libm) 的 `f32` 数学运算，日志通过 [`defmt-or-log`](https://crates.io/crates/defmt-or-log) 门控，可选启用 `defmt` 或 `log` feature。所有组件都实现统一的 `DynamicSystem` trait，因此控制器、观测器和滤波器可以以相同的方式组合使用。
 
-> 名字是个双关 —— *spin*（旋转）+ *symphony*（交响乐）。没错，它还能让你的电机播放音乐（见 `constant::cannon_in_d`）。
+> 名字是个双关 —— *spin*（旋转）+ *symphony*（交响乐）。没错，它还能让你的电机播放音乐（见 `examples/motor_singing`）。
 
 ## 特性
 
@@ -18,7 +18,7 @@ Spinphony 专为裸机嵌入式目标设计：无堆分配，基于 [`libm`](htt
 - **控制模式** —— 位置 / 速度 / 电流闭环、速度开环，以及无感速度控制（V/F 启动，开环到闭环平滑切换）
 - **无感观测器** —— 滑模反电动势观测器（SMO）+ 锁相环角度观测器（PLL），以及角速度计算器
 - **滤波器** —— 一阶（单极点）低通滤波器
-- **其他** —— 振荡器、旋律播放器、MIDI 音高频率表和 `note!` 宏，可以把电机当扬声器驱动
+- **示例** —— 可在主机直接运行的电机唱歌 demo（`cargo run --example motor_singing`），基于核心 `DynamicSystem` 积木实现
 - **高度可移植** —— 得益于 embedded-rust 生态高度可复用的跨平台抽象、`svd2rust` 等 PAC 生成项目，以及 [embassy](https://github.com/embassy-rs/embassy) 这类异步运行时，这个库几乎可以无缝迁移到任何公开了 SVD 文件的 MCU 上运行
 
 ## 快速开始
@@ -34,25 +34,26 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 
 | 模块 | 内容 |
 |---|---|
-| `algorithm` | `FieldOrientedControl` —— 坐标变换、SPWM / SVPWM 调制 |
-| `controller` | `MotorController`、`PosVelCurrCascadeController`、`PIDController`、`VoltageFrequencyLauncher`、`Oscillator`、`MelodyPlayer` |
-| `observer` | `AngleObserver`（SMO + PLL）、`SlidingModeBackEmfObserver`、`PhaseLockLoopAngleObserver`、`AngularVelocityCalculator` |
+| `math` | `CoordinateTransform`（Clarke / Park 变换）、`Angle` 角度归一化工具 |
+| `modulation` | `Modulator` —— SPWM / SVPWM、电压限幅、母线偏置 |
+| `control` | `MotorController`、`PosVelCurrCascadeController`、`PIDController`、`VoltageFrequencyLauncher` |
+| `observer` | `AngleObserver` (SMO + PLL)、`SlidingModeBackEmfObserver`、`PhaseLockLoopAngleObserver`、`AngularVelocityCalculator` |
 | `filter` | `LowPass1Pole` |
-| `core` | `DynamicSystem` trait、`FrequencyDivider`、`ExecutionLimiter`、`Note` / `note!` |
-| `constant` | MIDI 频率表、测试音符、《D 大调卡农》示例旋律 |
+| `core` | `DynamicSystem` trait、`FrequencyDivider`、`ExecutionLimiter` |
+| `examples/motor_singing` | 振荡器、旋律播放器、MIDI 频率表、《D 大调卡农》示例（已移出主库） |
 
 ## 使用示例
 
 ```rust
 use spinphony::core::dynamic_system::DynamicSystem;
-use spinphony::controller::motor_controller::{
+use spinphony::control::motor_controller::{
     MotorController, MotorControllerParam, MotorControllerInput, MotorControlMode,
 };
-use spinphony::controller::pos_vel_curr_cascade_controller::{
+use spinphony::control::pos_vel_curr_cascade_controller::{
     PosVelCurrCascadeControllerParam, PosVelCurrCascadeControllerInput,
 };
-use spinphony::controller::pid_controller::PIDControllerParam;
-use spinphony::controller::voltage_frequency_launcher::VoltageFrequencyLauncherParam;
+use spinphony::control::pid_controller::PIDControllerParam;
+use spinphony::control::voltage_frequency_launcher::VoltageFrequencyLauncherParam;
 
 // 1. 配置控制器
 let param = MotorControllerParam {

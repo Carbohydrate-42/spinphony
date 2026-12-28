@@ -4,6 +4,16 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 
+[features]
+default = []
+log = ["dep:log", "defmt-or-log/log"]
+defmt = ["dep:defmt", "defmt-or-log/defmt"]
+
 [dependencies]
-defmt = "1.0.1"
+defmt = { version = "1.0.1", optional = true }
+defmt-or-log = { version = "0.2.3", default-features = false }
 libm = "0.2.16"
+log = { version = "0.4.35", optional = true }
+
+[dev-dependencies]
+clap = { version = "4", features = ["derive"] }

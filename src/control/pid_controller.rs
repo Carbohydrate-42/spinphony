@@ -66,13 +66,6 @@ impl PIDController {
 		}
 	}
 
-	fn is_saturated(&self, output: f32) -> bool {
-		if let Some(limit) = self.param.output_limit {
-			output > limit || output < -limit
-		} else {
-			false
-		}
-	}
 }
 
 impl DynamicSystem for PIDController {

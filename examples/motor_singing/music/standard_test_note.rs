@@ -1,4 +1,4 @@
-use crate::core::music_note::Note;
+use crate::music::music_note::Note;
 use crate::note;
 
 pub const STANDARD_TEST_NOTE: [Note; 8] = [

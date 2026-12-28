@@ -6,9 +6,9 @@ A `#![no_std]` Field-Oriented Control (FOC) library for BLDC / PMSM motors, writ
 
 > **Note:** This library is still at a very early stage — it's currently a personal hobby project, and I'll keep updating it when I have time 😀
 
-Spinphony is designed for bare-metal embedded targets: no heap allocation, `f32` math backed by [`libm`](https://crates.io/crates/libm), and logging via [`defmt`](https://crates.io/crates/defmt). Every component implements a unified `DynamicSystem` trait, so controllers, observers and filters compose the same way.
+Spinphony is designed for bare-metal embedded targets: no heap allocation, `f32` math backed by [`libm`](https://crates.io/crates/libm), and optional logging gated by [`defmt-or-log`](https://crates.io/crates/defmt-or-log) (`defmt` or `log` feature). Every component implements a unified `DynamicSystem` trait, so controllers, observers and filters compose the same way.
 
-> The name is a pun — *spin* + *symphony*. Yes, it can also play music on your motor (see `constant::cannon_in_d`).
+> The name is a pun — *spin* + *symphony*. Yes, it can also play music on your motor (see `examples/motor_singing`).
 
 ## Features
 
@@ -18,7 +18,7 @@ Spinphony is designed for bare-metal embedded targets: no heap allocation, `f32`
 - **Control modes** — position / velocity / current closed loop, velocity open loop, and sensorless velocity control with V/F launch and a smooth open-loop → closed-loop transition
 - **Sensorless observers** — sliding-mode back-EMF observer + PLL angle observer, plus an angular velocity calculator
 - **Filters** — first-order (single-pole) low-pass filter
-- **Extras** — oscillator, melody player, MIDI note frequency table and a `note!` macro for driving a motor as a speaker
+- **Examples** — a host-runnable motor singing demo (`cargo run --example motor_singing`), built on the core `DynamicSystem` blocks
 - **Highly portable** — thanks to the embedded-rust ecosystem's reusable cross-platform abstractions, projects like `svd2rust` (PAC generation), and async runtimes like [embassy](https://github.com/embassy-rs/embassy), this library can be ported almost seamlessly to any MCU with a published SVD file
 
 ## Getting Started
@@ -34,25 +34,26 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 
 | Module | Contents |
 |---|---|
-| `algorithm` | `FieldOrientedControl` — coordinate transforms, SPWM / SVPWM modulation |
-| `controller` | `MotorController`, `PosVelCurrCascadeController`, `PIDController`, `VoltageFrequencyLauncher`, `Oscillator`, `MelodyPlayer` |
+| `math` | `CoordinateTransform` (Clarke / Park transforms), `Angle` wrapping helpers |
+| `modulation` | `Modulator` — SPWM / SVPWM, voltage limiting, DC-bus bias |
+| `control` | `MotorController`, `PosVelCurrCascadeController`, `PIDController`, `VoltageFrequencyLauncher` |
 | `observer` | `AngleObserver` (SMO + PLL), `SlidingModeBackEmfObserver`, `PhaseLockLoopAngleObserver`, `AngularVelocityCalculator` |
 | `filter` | `LowPass1Pole` |
-| `core` | `DynamicSystem` trait, `FrequencyDivider`, `ExecutionLimiter`, `Note` / `note!` |
-| `constant` | MIDI frequency table, test notes, Canon in D demo melody |
+| `core` | `DynamicSystem` trait, `FrequencyDivider`, `ExecutionLimiter` |
+| `examples/motor_singing` | Oscillator, melody player, MIDI note table and Canon in D demo (moved out of the library) |
 
 ## Quick Start
 
 ```rust
 use spinphony::core::dynamic_system::DynamicSystem;
-use spinphony::controller::motor_controller::{
+use spinphony::control::motor_controller::{
     MotorController, MotorControllerParam, MotorControllerInput, MotorControlMode,
 };
-use spinphony::controller::pos_vel_curr_cascade_controller::{
+use spinphony::control::pos_vel_curr_cascade_controller::{
     PosVelCurrCascadeControllerParam, PosVelCurrCascadeControllerInput,
 };
-use spinphony::controller::pid_controller::PIDControllerParam;
-use spinphony::controller::voltage_frequency_launcher::VoltageFrequencyLauncherParam;
+use spinphony::control::pid_controller::PIDControllerParam;
+use spinphony::control::voltage_frequency_launcher::VoltageFrequencyLauncherParam;
 
 // 1. Configure the controller
 let param = MotorControllerParam {

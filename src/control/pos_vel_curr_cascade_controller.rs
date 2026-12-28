@@ -1,10 +1,10 @@
-use crate::algorithm::field_oriented_control::FieldOrientedControl;
-use crate::controller::motor_controller::{MotorControlMode, MotorController};
-use crate::controller::pid_controller::{PIDController, PIDControllerParam};
+use crate::control::motor_controller::MotorControlMode;
+use crate::control::pid_controller::{PIDController, PIDControllerParam};
 use crate::core::dynamic_system::DynamicSystem;
 use crate::core::frequency_divider::FrequencyDivider;
+use crate::math::angle::Angle;
 use core::f32::consts::PI;
-use defmt::debug;
+use defmt_or_log::debug;
 
 pub struct PosVelCurrCascadeControllerParam {
 	pub current_loop_pid_param: PIDControllerParam,
@@ -142,7 +142,6 @@ pub struct PosVelCurrCascadeController {
 	velocity_loop_div: FrequencyDivider,
 	position_loop_div: FrequencyDivider,
 	log_print_div: FrequencyDivider,
-
 }
 
 impl DynamicSystem for PosVelCurrCascadeController {
@@ -163,7 +162,6 @@ impl DynamicSystem for PosVelCurrCascadeController {
 			current_loop_div: FrequencyDivider::new(1),
 			velocity_loop_div: FrequencyDivider::new(20),
 			position_loop_div: FrequencyDivider::new(100),
-
 			log_print_div: FrequencyDivider::new(500),
 
 			mode: param.mode,
@@ -183,7 +181,7 @@ impl DynamicSystem for PosVelCurrCascadeController {
 				// todo : considering one more position error rectifying mode 'Multi-turn' (多圈定位)
 				// 	here is 'Position' Mode (最短路径)
 				self.position_loop_pid.set_input(
-					FieldOrientedControl::wrap_to_pi(self.input.position_ref - self.input.position_meas)
+					Angle::wrap_to_pi(self.input.position_ref - self.input.position_meas)
 				);
 				self.position_loop_pid.update(pos_dt);
 			}

@@ -1,9 +1,10 @@
-use crate::algorithm::field_oriented_control::FieldOrientedControl;
-use crate::controller::pos_vel_curr_cascade_controller::{PosVelCurrCascadeController, PosVelCurrCascadeControllerInput, PosVelCurrCascadeControllerParam};
-use crate::controller::voltage_frequency_launcher::{VoltageFrequencyLauncher, VoltageFrequencyLauncherParam};
+use crate::control::pos_vel_curr_cascade_controller::{PosVelCurrCascadeController, PosVelCurrCascadeControllerInput, PosVelCurrCascadeControllerParam};
+use crate::control::voltage_frequency_launcher::{VoltageFrequencyLauncher, VoltageFrequencyLauncherParam};
 use crate::core::dynamic_system::DynamicSystem;
 use crate::core::execution_limiter::ExecutionLimiter;
-use defmt::info;
+use crate::math::angle::Angle;
+use crate::modulation::modulator::Modulator;
+use defmt_or_log::info;
 use libm::fabsf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,11 +71,10 @@ pub struct MotorController {
 	input: MotorControllerInput,
 	pub state: MotorControllerState,
 
-	voltage_power_supply: f32,
 	pole_pairs: u8,
 	zero_position_angle: f32,
 
-	pub foc: FieldOrientedControl,
+	pub modulator: Modulator,
 
 	voltage_frequency_launcher: VoltageFrequencyLauncher,
 	execution_limiter: ExecutionLimiter,
@@ -94,8 +94,8 @@ impl MotorController {
 	}
 
 	pub fn get_theta_by_mech_angle(&mut self, position_meas: f32) -> f32 {
-		let mech_rel = FieldOrientedControl::wrap_to_pi(position_meas - self.zero_position_angle);
-		FieldOrientedControl::wrap_to_pi(mech_rel * (self.pole_pairs as f32))
+		let mech_rel = Angle::wrap_to_pi(position_meas - self.zero_position_angle);
+		Angle::wrap_to_pi(mech_rel * (self.pole_pairs as f32))
 	}
 }
 
@@ -130,7 +130,7 @@ impl MotorController {
 		let theta = {
 			let velocity_ref = self.input.position_velocity_current_cascade_controller_input.velocity_ref;
 			self.state.theta_open_loop += (self.pole_pairs as f32) * velocity_ref * dt;
-			self.state.theta_open_loop = FieldOrientedControl::wrap_to_pi(self.state.theta_open_loop);
+			self.state.theta_open_loop = Angle::wrap_to_pi(self.state.theta_open_loop);
 			self.state.theta_open_loop
 		};
 
@@ -146,7 +146,7 @@ impl MotorController {
 		let velocity_ref = input.velocity_ref;
 		let velocity_meas = input.velocity_meas;
 
-		let theta_smo = FieldOrientedControl::wrap_to_pi(
+		let theta_smo = Angle::wrap_to_pi(
 			position_meas * (self.pole_pairs as f32)
 		);
 
@@ -161,7 +161,7 @@ impl MotorController {
 
 		self.state.theta_open_loop += (self.pole_pairs as f32) * open_loop_velocity * dt;
 		self.state.theta_open_loop =
-			FieldOrientedControl::wrap_to_pi(self.state.theta_open_loop);
+			Angle::wrap_to_pi(self.state.theta_open_loop);
 
 		self.position_velocity_current_cascade_controller.set_input(
 			PosVelCurrCascadeControllerInput::for_velocity(
@@ -183,18 +183,17 @@ impl MotorController {
 
 
 				let theta_err =
-					FieldOrientedControl::wrap_to_pi(self.state.theta_open_loop - theta_smo);
+					Angle::wrap_to_pi(self.state.theta_open_loop - theta_smo);
 
 				let uq_err =
 					self.state.uq_open_loop - self.state.uq_closed_loop;
 
 
-				if (
-					self.voltage_frequency_launcher.finished()
-						// todo : consider better threshold param for theta_err and uq_err
-						&& fabsf(theta_err) <= 0.05 // ~3°
-						&& fabsf(uq_err) <= 0.005
-				) {
+				if self.voltage_frequency_launcher.finished()
+					// todo : consider better threshold param for theta_err and uq_err
+					&& fabsf(theta_err) <= 0.05 // ~3°
+					&& fabsf(uq_err) <= 0.005
+				{
 					self.state.theta_offset =
 						self.state.theta_open_loop - theta_smo;
 
@@ -216,11 +215,11 @@ impl MotorController {
 
 				// ===== θ 对齐 =====
 				let theta_smo_aligned =
-					FieldOrientedControl::wrap_to_pi(
+					Angle::wrap_to_pi(
 						theta_smo + self.state.theta_offset
 					);
 
-				let theta = FieldOrientedControl::wrap_to_pi(
+				let theta = Angle::wrap_to_pi(
 					(1.0 - self.state.blend) * self.state.theta_open_loop +
 						self.state.blend * theta_smo_aligned
 				);
@@ -241,7 +240,7 @@ impl MotorController {
 					info!("transition to closed loop");
 				}
 				let theta =
-					FieldOrientedControl::wrap_to_pi(
+					Angle::wrap_to_pi(
 						theta_smo + self.state.theta_offset
 					);
 
@@ -264,7 +263,7 @@ impl MotorController {
 		self.voltage_frequency_launcher.update(dt);
 		let vf_launcher_output = self.voltage_frequency_launcher.output();
 
-		let (ud, uq, theta) = if (self.voltage_frequency_launcher.finished()) {
+		let (ud, uq, theta) = if self.voltage_frequency_launcher.finished() {
 			// Uq
 			let uq = {
 				self.position_velocity_current_cascade_controller.set_input(
@@ -278,7 +277,7 @@ impl MotorController {
 
 			// theta
 			let theta = {
-				FieldOrientedControl::wrap_to_pi(position_meas * (self.pole_pairs as f32))
+				Angle::wrap_to_pi(position_meas * (self.pole_pairs as f32))
 			};
 
 			(0.0, uq, theta)
@@ -327,11 +326,10 @@ impl DynamicSystem for MotorController {
 				uq_closed_loop: 0.0,
 				theta_offset: 0.0,
 			},
-			voltage_power_supply: param.voltage_power_supply,
 			pole_pairs: param.pole_pairs,
 			zero_position_angle: param.zero_position_angle,
 
-			foc: FieldOrientedControl::new(param.voltage_power_supply),
+			modulator: Modulator::new(param.voltage_power_supply),
 
 			voltage_frequency_launcher: VoltageFrequencyLauncher::new(param.voltage_frequency_launcher_param),
 
@@ -361,16 +359,10 @@ impl DynamicSystem for MotorController {
 
 		// pwm tuning
 		self.state.park_result = (ud, uq, theta);
-		self.state.triple_phase_voltage = self.foc.svpwm(
-			ud,
-			uq,
-			theta,
-		);
-		self.state.triple_phase_voltage_with_vbus_bias = self.foc.svpwm_with_vbus_bias(
-			ud,
-			uq,
-			theta,
-		);
+		let (ua, ub, uc) = self.modulator.svpwm(ud, uq, theta);
+		self.state.triple_phase_voltage = (ua, ub, uc);
+		self.state.triple_phase_voltage_with_vbus_bias =
+			self.modulator.apply_vbus_bias(ua, ub, uc);
 	}
 
 	fn output(&self) -> Self::Output {

@@ -1,8 +1,6 @@
-#![no_std]
-
 use core::f32::consts::PI;
 use libm::sinf;
-use crate::core::dynamic_system::DynamicSystem;
+use spinphony::core::dynamic_system::DynamicSystem;
 
 pub struct OscParam {
 	pub init_freq: f32,

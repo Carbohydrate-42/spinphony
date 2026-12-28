@@ -1,0 +1,142 @@
+use crate::math::transforms::CoordinateTransform;
+use core::f32::consts::PI;
+use libm::{atan2f, floorf, sinf, sqrtf};
+
+/// 将 dq 轴电压参考值调制成三相电压指令。
+///
+/// 约定：`vbus` 为母线电压。`svpwm_with_vbus_bias`、`spwm`、`svpwm_classic`
+/// 返回 `0..vbus` 的相电压（已含母线偏置）；`svpwm` 返回以 0 为中心的相电压。
+pub struct Modulator {
+	vbus: f32,
+}
+
+impl Modulator {
+	pub fn new(vbus: f32) -> Self {
+		Self { vbus }
+	}
+
+	pub fn vbus(&self) -> f32 {
+		self.vbus
+	}
+
+	#[inline]
+	pub fn apply_vbus_bias(&self, ua: f32, ub: f32, uc: f32) -> (f32, f32, f32) {
+		let half = self.vbus * 0.5;
+
+		let ua = (ua + half).clamp(0.0, self.vbus);
+		let ub = (ub + half).clamp(0.0, self.vbus);
+		let uc = (uc + half).clamp(0.0, self.vbus);
+
+		(ua, ub, uc)
+	}
+
+	/// dq -> 三相（未加母线偏置，中心在 0）
+	#[inline]
+	pub fn inverse_dq(&self, ud: f32, uq: f32, theta: f32) -> (f32, f32, f32) {
+		let (alpha, beta) = CoordinateTransform::inverse_park(ud, uq, theta);
+		CoordinateTransform::inverse_clarke(alpha, beta)
+	}
+
+	/// SPWM：正弦 PWM，输出带母线偏置的三相电压 `0..vbus`
+	pub fn spwm(&self, ud: f32, uq: f32, theta: f32) -> (f32, f32, f32) {
+		let vbus = self.vbus;
+		let max_voltage = vbus * 0.5;
+
+		let magnitude = sqrtf(ud * ud + uq * uq);
+
+		let (ud, uq) = if magnitude > max_voltage {
+			let scale = max_voltage / magnitude;
+			(ud * scale, uq * scale)
+		} else {
+			(ud, uq)
+		};
+
+		let (ua, ub, uc) = self.inverse_dq(ud, uq, theta);
+		self.apply_vbus_bias(ua, ub, uc)
+	}
+
+	/// SVPWM（经典扇区法），输出带母线偏置的三相电压 `0..vbus`
+	pub fn svpwm_classic(&self, ud: f32, uq: f32, theta: f32) -> (f32, f32, f32) {
+		let vbus = self.vbus;
+
+		let (u_alpha, u_beta) = CoordinateTransform::inverse_park(ud, uq, theta);
+
+		let mut magnitude = sqrtf(u_alpha * u_alpha + u_beta * u_beta);
+		let max_voltage = vbus * 0.57735026919;
+
+		if magnitude > max_voltage {
+			magnitude = max_voltage;
+		}
+
+		if magnitude < 1e-6 {
+			return self.apply_vbus_bias(0.0, 0.0, 0.0);
+		}
+
+		let mut angle = atan2f(u_beta, u_alpha);
+		if angle < 0.0 {
+			angle += 2.0 * PI;
+		}
+
+		let pi_3 = PI / 3.0;
+
+		let sector = ((floorf(angle / pi_3) as i32) % 6) + 1;
+
+		let t1 = CoordinateTransform::SQRT_3
+			* sinf(sector as f32 * pi_3 - angle)
+			* magnitude
+			/ vbus;
+
+		let t2 = CoordinateTransform::SQRT_3
+			* sinf(angle - (sector as f32 - 1.0) * pi_3)
+			* magnitude
+			/ vbus;
+
+		let t0 = 1.0 - t1 - t2;
+
+		let (ta, tb, tc) = match sector {
+			1 => (t1 + t2 + t0 * 0.5, t2 + t0 * 0.5, t0 * 0.5),
+			2 => (t1 + t0 * 0.5, t1 + t2 + t0 * 0.5, t0 * 0.5),
+			3 => (t0 * 0.5, t1 + t2 + t0 * 0.5, t2 + t0 * 0.5),
+			4 => (t0 * 0.5, t1 + t0 * 0.5, t1 + t2 + t0 * 0.5),
+			5 => (t2 + t0 * 0.5, t0 * 0.5, t1 + t2 + t0 * 0.5),
+			6 => (t1 + t2 + t0 * 0.5, t0 * 0.5, t1 + t0 * 0.5),
+			_ => (0.0, 0.0, 0.0),
+		};
+
+		// ta / tb / tc 已包含 t0/2 的母线偏置，直接换算为相电压
+		(ta * vbus, tb * vbus, tc * vbus)
+	}
+
+	/// SVPWM（Min-Max 零序注入），返回未加母线偏置的相电压（中心在 0）
+	pub fn svpwm(&self, ud: f32, uq: f32, theta: f32) -> (f32, f32, f32) {
+		let vbus = self.vbus;
+		let max_voltage = vbus * CoordinateTransform::INV_SQRT_3;
+
+		let magnitude = sqrtf(ud * ud + uq * uq);
+
+		let (ud, uq) = if magnitude > max_voltage {
+			let scale = max_voltage / magnitude;
+			(ud * scale, uq * scale)
+		} else {
+			(ud, uq)
+		};
+
+		let (mut ua, mut ub, mut uc) = self.inverse_dq(ud, uq, theta);
+
+		let max = ua.max(ub.max(uc));
+		let min = ua.min(ub.min(uc));
+		let offset = 0.5 * (max + min);
+
+		ua -= offset;
+		ub -= offset;
+		uc -= offset;
+
+		(ua, ub, uc)
+	}
+
+	/// SVPWM（Min-Max 零序注入）+ 母线偏置，输出 `0..vbus` 的相电压
+	pub fn svpwm_with_vbus_bias(&self, ud: f32, uq: f32, theta: f32) -> (f32, f32, f32) {
+		let (ua, ub, uc) = self.svpwm(ud, uq, theta);
+		self.apply_vbus_bias(ua, ub, uc)
+	}
+}
