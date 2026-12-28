@@ -1,5 +1,6 @@
 use crate::core::dynamic_system::DynamicSystem;
 
+#[derive(Debug, Clone, Copy)]
 pub struct PIDControllerParam {
 	pub kp: f32,
 	pub ki: f32,

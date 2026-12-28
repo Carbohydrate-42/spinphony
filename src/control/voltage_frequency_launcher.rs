@@ -7,6 +7,7 @@ pub enum VoltageFrequencyLauncherStateFlag {
     Finished,
 }
 
+#[derive(Debug, Clone, Copy)]
 pub struct VoltageFrequencyLauncherParam {
     /// rad/s
     pub velocity_start: f32,

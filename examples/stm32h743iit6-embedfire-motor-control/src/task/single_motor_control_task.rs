@@ -2,10 +2,9 @@ use crate::driver::hall_sensor::HallSensor;
 use crate::driver::optical_electricity_encoder_v2::EncoderSensor;
 use crate::driver::pmsm_motor_42jsf840as10008::PmsmMotor42JSF840AS10008;
 use crate::driver::triple_shunt_current_sensor_amc1200sdubr::TripleShuntCurrentSensorAmc1200sdubr;
-use spinphony::motor_runner::{MotorControlMode, MotorRunner, MotorRunnerInput, MotorRunnerParam};
+use spinphony::motor_runner::{MotorRunner, MotorRunnerInput, MotorRunnerModeParam, MotorRunnerParam};
 use spinphony::control::pid_controller::PIDControllerParam;
 use spinphony::control::pos_vel_curr_cascade_controller::{PosVelCurrCascadeControllerInput, PosVelCurrCascadeControllerParam};
-use spinphony::control::voltage_frequency_launcher::VoltageFrequencyLauncherParam;
 use spinphony::core::dynamic_system::DynamicSystem;
 use spinphony::core::frequency_divider::FrequencyDivider;
 use spinphony::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
@@ -57,51 +56,44 @@ pub async fn single_motor_control_task(
 	info!("Current offsets: iu: {}, iv: {}, iw: {}", offset_iu, offset_iv, offset_iw);
 
 	// part 2. motor control init
+	let cascade_controller_param = PosVelCurrCascadeControllerParam {
+		current_loop_pid_param: PIDControllerParam {
+			kp: 0.4,
+			ki: 30.0,
+			kd: 0.0,
+			output_limit: Some(pmsm_motor.voltage_power_supply),
+			integral_limit: Some(2.0),
+		},
+		velocity_loop_pid_param: PIDControllerParam {
+			kp: 0.08,
+			ki: 0.5,
+			kd: 0.0,
+			output_limit: Some(3.0),
+			integral_limit: Some(3.0),
+		},
+		// todo : debug position loop
+		position_loop_pid_param: PIDControllerParam {
+			kp: 0.5,
+			ki: 0.0,
+			kd: 0.1,
+			output_limit: Some(3.0 * (2.0 * PI)),
+			integral_limit: None,
+		},
+		loop_dividers: Default::default(),
+	};
+
 	let mut motor_controller = MotorRunner::new(
 		MotorRunnerParam {
-			position_velocity_current_cascade_controller_param: PosVelCurrCascadeControllerParam {
-				current_loop_pid_param: PIDControllerParam {
-					kp: 0.4,
-					ki: 30.0,
-					kd: 0.0,
-					output_limit: Some(pmsm_motor.voltage_power_supply),
-					integral_limit: Some(2.0),
-				},
-				velocity_loop_pid_param: PIDControllerParam {
-					kp: 0.08,
-					ki: 0.5,
-					kd: 0.0,
-					output_limit: Some(3.0),
-					integral_limit: Some(3.0),
-				},
-				// todo : debug position loop
-				position_loop_pid_param: PIDControllerParam {
-					kp: 0.5,
-					ki: 0.0,
-					kd: 0.1,
-					output_limit: Some(3.0 * (2.0 * PI)),
-					integral_limit: None,
-				},
-				loop_dividers: Default::default(),
-			},
-			voltage_frequency_launcher_param: VoltageFrequencyLauncherParam {
-				velocity_start: 0.0,
-				velocity_end: TARGET_VEL_RAD_S,
-				ramp_time: 5.0,
-				v_f_ratio: (pmsm_motor.voltage_power_supply / 5.0) / (TARGET_VEL_RAD_S),
-			},
-			sensorless_velocity_param: Default::default(),
-			voltage_power_supply: pmsm_motor.voltage_power_supply,
 			pole_pairs: pmsm_motor.pole_pairs,
+			voltage_power_supply: pmsm_motor.voltage_power_supply,
 			zero_position_angle: 0.0,
-			mode: MotorControlMode::Velocity,
+			mode: MotorRunnerModeParam::OpenLoopVelocity,
 		}
 	);
 
 
 	// part 3. turn pmsm around open-loop to make encoder align
 	info!("starting open loop velocity progress");
-	motor_controller.set_mode(MotorControlMode::OpenLoopVelocity);
 
 	let mut last = Instant::now();
 
@@ -194,7 +186,7 @@ pub async fn single_motor_control_task(
 	);
 
 	// closed loop
-	motor_controller.set_mode(MotorControlMode::Position);
+	motor_controller.set_mode(MotorRunnerModeParam::Position(cascade_controller_param));
 	let mut log_print_div = FrequencyDivider::new(5000);
 	let mut last = Instant::now();
 	loop {

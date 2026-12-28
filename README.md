@@ -37,7 +37,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 | `math` | `CoordinateTransform` (Clarke / Park transforms), `Angle` wrapping helpers |
 | `modulation` | `Modulator` — SPWM / SVPWM, voltage limiting, DC-bus bias |
 | `control` | `PosVelCurrCascadeController`, `PIDController`, `OpenLoopVelocity`, `SensorlessVelocity`, `VoltageFrequencyLauncher` |
-| `motor_runner` | Top-level `MotorRunner`: mode dispatch, open-loop/sensorless startup, modulation output |
+| `motor_runner` | Top-level `MotorRunner`: global params, per-mode config (`MotorRunnerModeParam`), mode dispatch, modulation output |
 | `observer` | `AngleObserver` (SMO + PLL), `SlidingModeBackEmfObserver`, `PhaseLockLoopAngleObserver`, `AngularVelocityCalculator` |
 | `filter` | `LowPass1Pole` |
 | `core` | `DynamicSystem` trait, `FrequencyDivider`, `ExecutionLimiter` |
@@ -49,29 +49,29 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 
 ```rust
 use spinphony::core::dynamic_system::DynamicSystem;
-use spinphony::{MotorControlMode, MotorRunner, MotorRunnerInput, MotorRunnerParam};
+use spinphony::motor_runner::{
+    MotorRunner, MotorRunnerInput, MotorRunnerModeParam, MotorRunnerParam,
+};
 use spinphony::control::pos_vel_curr_cascade_controller::{
     PosVelCurrCascadeControllerParam, PosVelCurrCascadeControllerInput,
 };
 use spinphony::control::pid_controller::PIDControllerParam;
-use spinphony::control::voltage_frequency_launcher::VoltageFrequencyLauncherParam;
 
-// 1. Configure the controller
+// 1. Configure global params and the current mode
 let param = MotorRunnerParam {
-    position_velocity_current_cascade_controller_param: PosVelCurrCascadeControllerParam {
+    pole_pairs: 7,
+    voltage_power_supply: 24.0, // Vbus
+    zero_position_angle: 0.0,
+    mode: MotorRunnerModeParam::Velocity(PosVelCurrCascadeControllerParam {
         current_loop_pid_param: PIDControllerParam { /* kp, ki, kd, limits .. */ ..Default::default() },
         velocity_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
         position_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
         loop_dividers: Default::default(),
-    },
-    voltage_frequency_launcher_param: VoltageFrequencyLauncherParam::default(),
-    sensorless_velocity_param: Default::default(),
-    voltage_power_supply: 24.0, // Vbus
-    pole_pairs: 7,
-    zero_position_angle: 0.0,
-    mode: MotorControlMode::Velocity,
+    }),
 };
 
+// Open loop only needs `mode: MotorRunnerModeParam::OpenLoopVelocity` —
+// no PID, V/F or sensorless parameters are required.
 let mut motor = MotorRunner::new(param);
 
 // 2. In your control loop (e.g. a PWM-period interrupt):

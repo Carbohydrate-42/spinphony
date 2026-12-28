@@ -19,7 +19,9 @@ use spinphony::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
 use spinphony::math::angle::Angle;
 use spinphony::math::transforms::CoordinateTransform;
 use spinphony::modulation::modulator::Modulator;
-use spinphony::motor_runner::{MotorControlMode, MotorRunner, MotorRunnerInput, MotorRunnerParam};
+use spinphony::motor_runner::{
+	MotorControlMode, MotorRunner, MotorRunnerInput, MotorRunnerModeParam, MotorRunnerParam,
+};
 
 fn assert_close(actual: f32, expected: f32, eps: f32) {
 	assert!(
@@ -241,23 +243,68 @@ fn sensorless_velocity_enters_closed_loop() {
 fn motor_runner_open_loop_produces_valid_duties() {
 	let vbus = 24.0;
 	let mut mc = MotorRunner::new(MotorRunnerParam {
-		position_velocity_current_cascade_controller_param: PosVelCurrCascadeControllerParam {
-			current_loop_pid_param: PIDControllerParam::default(),
-			velocity_loop_pid_param: PIDControllerParam::default(),
-			position_loop_pid_param: PIDControllerParam::default(),
-			loop_dividers: Default::default(),
-		},
-		voltage_frequency_launcher_param: VoltageFrequencyLauncherParam::default(),
-		sensorless_velocity_param: Default::default(),
-		voltage_power_supply: vbus,
 		pole_pairs: 7,
+		voltage_power_supply: vbus,
 		zero_position_angle: 0.0,
-		mode: MotorControlMode::OpenLoopVelocity,
+		mode: MotorRunnerModeParam::OpenLoopVelocity,
 	});
 
 	mc.set_input(MotorRunnerInput {
 		position_velocity_current_cascade_controller_input:
 			PosVelCurrCascadeControllerInput::for_open_loop_velocity(5.0, 10.0),
+	});
+	mc.update(0.001);
+
+	let (ua, ub, uc) = mc.output();
+	for v in [ua, ub, uc] {
+		assert!(v.is_finite());
+		assert!((0.0..=vbus).contains(&v));
+	}
+}
+
+#[test]
+fn motor_runner_switches_mode_with_mode_specific_param() {
+	let vbus = 24.0;
+	let mut mc = MotorRunner::new(MotorRunnerParam {
+		pole_pairs: 4,
+		voltage_power_supply: vbus,
+		zero_position_angle: 0.0,
+		mode: MotorRunnerModeParam::OpenLoopVelocity,
+	});
+	assert_eq!(mc.mode(), MotorControlMode::OpenLoopVelocity);
+
+	mc.set_mode(MotorRunnerModeParam::Velocity(
+		PosVelCurrCascadeControllerParam::default(),
+	));
+	assert_eq!(mc.mode(), MotorControlMode::Velocity);
+
+	mc.set_input(MotorRunnerInput {
+		position_velocity_current_cascade_controller_input:
+			PosVelCurrCascadeControllerInput::for_velocity(1.0, 0.0, 0.0, 0.0),
+	});
+	mc.update(0.001);
+
+	let (ua, ub, uc) = mc.output();
+	for v in [ua, ub, uc] {
+		assert!(v.is_finite());
+		assert!((0.0..=vbus).contains(&v));
+	}
+}
+
+#[test]
+fn motor_runner_sensorless_mode_uses_mode_specific_param() {
+	let vbus = 24.0;
+	let mut mc = MotorRunner::new(MotorRunnerParam {
+		pole_pairs: 4,
+		voltage_power_supply: vbus,
+		zero_position_angle: 0.0,
+		mode: MotorRunnerModeParam::SensorlessVelocity(Default::default()),
+	});
+	assert_eq!(mc.mode(), MotorControlMode::SensorlessVelocity);
+
+	mc.set_input(MotorRunnerInput {
+		position_velocity_current_cascade_controller_input:
+			PosVelCurrCascadeControllerInput::for_sensorless_velocity(1.0, 0.0, 0.0, 0.0),
 	});
 	mc.update(0.001);
 

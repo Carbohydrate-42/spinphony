@@ -37,7 +37,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 | `math` | `CoordinateTransform`（Clarke / Park 变换）、`Angle` 角度归一化工具 |
 | `modulation` | `Modulator` —— SPWM / SVPWM、电压限幅、母线偏置 |
 | `control` | `PosVelCurrCascadeController`、`PIDController`、`OpenLoopVelocity`、`SensorlessVelocity`、`VoltageFrequencyLauncher` |
-| `motor_runner` | 顶层 `MotorRunner`：模式分发、开环/无感启动流程、调制输出 |
+| `motor_runner` | 顶层 `MotorRunner`：全局参数、按模式配置（`MotorRunnerModeParam`）、模式分发、调制输出 |
 | `observer` | `AngleObserver` (SMO + PLL)、`SlidingModeBackEmfObserver`、`PhaseLockLoopAngleObserver`、`AngularVelocityCalculator` |
 | `filter` | `LowPass1Pole` |
 | `core` | `DynamicSystem` trait、`FrequencyDivider`、`ExecutionLimiter` |
@@ -49,29 +49,29 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 
 ```rust
 use spinphony::core::dynamic_system::DynamicSystem;
-use spinphony::{MotorControlMode, MotorRunner, MotorRunnerInput, MotorRunnerParam};
+use spinphony::motor_runner::{
+    MotorRunner, MotorRunnerInput, MotorRunnerModeParam, MotorRunnerParam,
+};
 use spinphony::control::pos_vel_curr_cascade_controller::{
     PosVelCurrCascadeControllerParam, PosVelCurrCascadeControllerInput,
 };
 use spinphony::control::pid_controller::PIDControllerParam;
-use spinphony::control::voltage_frequency_launcher::VoltageFrequencyLauncherParam;
 
-// 1. 配置控制器
+// 1. 配置全局参数，以及当前模式专属参数
 let param = MotorRunnerParam {
-    position_velocity_current_cascade_controller_param: PosVelCurrCascadeControllerParam {
+    pole_pairs: 7,
+    voltage_power_supply: 24.0, // 母线电压
+    zero_position_angle: 0.0,
+    mode: MotorRunnerModeParam::Velocity(PosVelCurrCascadeControllerParam {
         current_loop_pid_param: PIDControllerParam { /* kp, ki, kd, 限幅 .. */ ..Default::default() },
         velocity_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
         position_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
         loop_dividers: Default::default(),
-    },
-    voltage_frequency_launcher_param: VoltageFrequencyLauncherParam::default(),
-    sensorless_velocity_param: Default::default(),
-    voltage_power_supply: 24.0, // 母线电压
-    pole_pairs: 7,
-    zero_position_angle: 0.0,
-    mode: MotorControlMode::Velocity,
+    }),
 };
 
+// 开环只需要 `mode: MotorRunnerModeParam::OpenLoopVelocity`，
+// 不需要填写 PID、V/F 或无感参数。
 let mut motor = MotorRunner::new(param);
 
 // 2. 在控制循环中（例如 PWM 周期中断）：

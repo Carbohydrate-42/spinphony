@@ -34,6 +34,7 @@ impl Default for LoopDividers {
 	}
 }
 
+#[derive(Debug, Clone, Copy, Default)]
 pub struct PosVelCurrCascadeControllerParam {
 	pub current_loop_pid_param: PIDControllerParam,
 	pub velocity_loop_pid_param: PIDControllerParam,
@@ -46,6 +47,7 @@ pub struct PosVelCurrCascadeControllerState {
 	uq: f32,
 }
 
+#[derive(Clone, Copy)]
 pub struct PosVelCurrCascadeControllerInput {
 	pub position_ref: f32,
 	pub position_meas: f32,
@@ -161,6 +163,10 @@ pub struct PosVelCurrCascadeController {
 impl PosVelCurrCascadeController {
 	pub fn set_mode(&mut self, mode: CascadeMode) {
 		self.mode = mode;
+	}
+
+	pub fn mode(&self) -> CascadeMode {
+		self.mode
 	}
 }
 

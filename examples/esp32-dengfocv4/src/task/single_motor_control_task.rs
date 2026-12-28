@@ -1,10 +1,8 @@
 use crate::driver::angle_encoder_as5600::AngleEncoderAs5600;
 use crate::driver::bldc_motor_2208::BldcMotor2208;
 use crate::driver::two_shunt_current_sensor_ina240a2::TwoShuntCurrentSensorIna240a2;
-use spinphony::motor_runner::{MotorControlMode, MotorRunner, MotorRunnerInput, MotorRunnerParam};
-use spinphony::control::pid_controller::PIDControllerParam;
-use spinphony::control::pos_vel_curr_cascade_controller::{PosVelCurrCascadeControllerInput, PosVelCurrCascadeControllerParam};
-use spinphony::control::voltage_frequency_launcher::VoltageFrequencyLauncherParam;
+use spinphony::motor_runner::{MotorRunner, MotorRunnerInput, MotorRunnerModeParam, MotorRunnerParam};
+use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerInput;
 use spinphony::core::dynamic_system::DynamicSystem;
 use spinphony::core::frequency_divider::FrequencyDivider;
 use spinphony::filter::low_pass_1_pole::LowPass1PoleParam;
@@ -39,38 +37,10 @@ pub async fn motor_0_control_task(
 	// part 2. foc-controller init
 	let mut foc_controller = MotorRunner::new(
 		MotorRunnerParam {
-			position_velocity_current_cascade_controller_param: PosVelCurrCascadeControllerParam {
-				position_loop_pid_param: PIDControllerParam {
-					kp: 5.0,
-					ki: 0.0,
-					kd: 0.2,
-					// 限制 vel_ref
-					output_limit: Some(30.0),
-					integral_limit: None,
-				},
-				velocity_loop_pid_param: PIDControllerParam {
-					kp: 0.05,
-					ki: 0.5,
-					kd: 0.0,
-					// 最大 iq_ref
-					output_limit: Some(0.6),
-					integral_limit: Some(0.6),
-				},
-				current_loop_pid_param: PIDControllerParam {
-					kp: 3.0,
-					ki: 100.0,
-					kd: 0.0,
-					output_limit: Some(6.0),
-					integral_limit: Some(6.0),
-				},
-				loop_dividers: Default::default(),
-			},
-			voltage_frequency_launcher_param: VoltageFrequencyLauncherParam::default(),
-			sensorless_velocity_param: Default::default(),
-			voltage_power_supply: bldc_motor.voltage_power_supply,
 			pole_pairs: bldc_motor.pole_pairs,
+			voltage_power_supply: bldc_motor.voltage_power_supply,
 			zero_position_angle: 0.0,
-			mode: MotorControlMode::OpenLoopVelocity,
+			mode: MotorRunnerModeParam::OpenLoopVelocity,
 		}
 	);
 

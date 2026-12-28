@@ -2,10 +2,8 @@ use crate::driver::bldc_motor_2208::BldcMotor2208;
 use crate::music::melody_player::MelodyPlayer;
 use crate::music::music_note::Note;
 use crate::music::oscillator::{OscInput, OscParam, Oscillator};
-use spinphony::motor_runner::{MotorControlMode, MotorRunner, MotorRunnerParam};
-use spinphony::control::pid_controller::PIDControllerParam;
+use spinphony::motor_runner::{MotorRunner, MotorRunnerModeParam, MotorRunnerParam};
 use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerParam;
-use spinphony::control::voltage_frequency_launcher::VoltageFrequencyLauncherParam;
 use spinphony::core::dynamic_system::DynamicSystem;
 use spinphony::core::frequency_divider::FrequencyDivider;
 use defmt::info;
@@ -25,18 +23,10 @@ pub async fn motor_audio_task(
 	// part 1. foc-controller init
 	let foc_controller = MotorRunner::new(
 		MotorRunnerParam {
-			position_velocity_current_cascade_controller_param: PosVelCurrCascadeControllerParam {
-				position_loop_pid_param: PIDControllerParam::default(),
-				velocity_loop_pid_param: PIDControllerParam::default(),
-				current_loop_pid_param: PIDControllerParam::default(),
-				loop_dividers: Default::default(),
-			},
-			voltage_frequency_launcher_param: VoltageFrequencyLauncherParam::default(),
-			sensorless_velocity_param: Default::default(),
-			voltage_power_supply: bldc_motor.voltage_power_supply,
 			pole_pairs: bldc_motor.pole_pairs,
+			voltage_power_supply: bldc_motor.voltage_power_supply,
 			zero_position_angle: 0.0,
-			mode: MotorControlMode::Position,
+			mode: MotorRunnerModeParam::Position(PosVelCurrCascadeControllerParam::default()),
 		}
 	);
 

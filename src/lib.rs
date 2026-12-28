@@ -10,5 +10,6 @@ pub mod observer;
 
 pub use control::sensorless_velocity::{SensorlessVelocityParam, SensorlessVelocityState};
 pub use motor_runner::{
-	MotorControlMode, MotorRunner, MotorRunnerInput, MotorRunnerParam, MotorRunnerState,
+	MotorControlMode, MotorRunner, MotorRunnerInput, MotorRunnerModeParam, MotorRunnerParam,
+	MotorRunnerState, SensorlessVelocityModeParam,
 };

@@ -1,6 +1,7 @@
 use crate::core::dynamic_system::DynamicSystem;
 use crate::math::angle::Angle;
 
+#[derive(Debug, Clone, Copy)]
 pub struct OpenLoopVelocityParam {
 	pub pole_pairs: u8,
 }
