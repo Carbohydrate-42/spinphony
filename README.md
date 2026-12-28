@@ -41,6 +41,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 | `filter` | `LowPass1Pole` |
 | `core` | `DynamicSystem` trait, `FrequencyDivider`, `ExecutionLimiter` |
 | `examples/motor_singing` | Oscillator, melody player, MIDI note table and Canon in D demo (moved out of the library) |
+| `examples/esp32-dengfocv4` | ESP32 + embassy FOC example (standalone crate, build with the esp toolchain) |
 
 ## Quick Start
 
