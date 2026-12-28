@@ -36,7 +36,8 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 |---|---|
 | `math` | `CoordinateTransform`（Clarke / Park 变换）、`Angle` 角度归一化工具 |
 | `modulation` | `Modulator` —— SPWM / SVPWM、电压限幅、母线偏置 |
-| `control` | `MotorController`、`PosVelCurrCascadeController`、`PIDController`、`VoltageFrequencyLauncher` |
+| `control` | `PosVelCurrCascadeController`、`PIDController`、`OpenLoopVelocity`、`SensorlessVelocity`、`VoltageFrequencyLauncher` |
+| `motor_runner` | 顶层 `MotorRunner`：模式分发、开环/无感启动流程、调制输出 |
 | `observer` | `AngleObserver` (SMO + PLL)、`SlidingModeBackEmfObserver`、`PhaseLockLoopAngleObserver`、`AngularVelocityCalculator` |
 | `filter` | `LowPass1Pole` |
 | `core` | `DynamicSystem` trait、`FrequencyDivider`、`ExecutionLimiter` |
@@ -48,9 +49,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 
 ```rust
 use spinphony::core::dynamic_system::DynamicSystem;
-use spinphony::control::motor_controller::{
-    MotorController, MotorControllerParam, MotorControllerInput, MotorControlMode,
-};
+use spinphony::{MotorControlMode, MotorRunner, MotorRunnerInput, MotorRunnerParam};
 use spinphony::control::pos_vel_curr_cascade_controller::{
     PosVelCurrCascadeControllerParam, PosVelCurrCascadeControllerInput,
 };
@@ -58,24 +57,26 @@ use spinphony::control::pid_controller::PIDControllerParam;
 use spinphony::control::voltage_frequency_launcher::VoltageFrequencyLauncherParam;
 
 // 1. 配置控制器
-let param = MotorControllerParam {
+let param = MotorRunnerParam {
     position_velocity_current_cascade_controller_param: PosVelCurrCascadeControllerParam {
         current_loop_pid_param: PIDControllerParam { /* kp, ki, kd, 限幅 .. */ ..Default::default() },
         velocity_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
         position_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
-        mode: MotorControlMode::Velocity,
+        loop_dividers: Default::default(),
     },
     voltage_frequency_launcher_param: VoltageFrequencyLauncherParam::default(),
+    sensorless_velocity_param: Default::default(),
     voltage_power_supply: 24.0, // 母线电压
     pole_pairs: 7,
     zero_position_angle: 0.0,
+    mode: MotorControlMode::Velocity,
 };
 
-let mut motor = MotorController::new(param);
+let mut motor = MotorRunner::new(param);
 
 // 2. 在控制循环中（例如 PWM 周期中断）：
 loop {
-    motor.set_input(MotorControllerInput {
+    motor.set_input(MotorRunnerInput {
         position_velocity_current_cascade_controller_input:
             PosVelCurrCascadeControllerInput {
                 velocity_ref: 10.0,                 // rad/s
@@ -101,9 +102,8 @@ loop {
 | `Position` | 位置 → 速度 → 电流三环级联，编码器闭环 |
 | `Velocity` | 速度 → 电流双环级联，编码器闭环 |
 | `Current` | 仅电流（转矩）环 |
-| `VelocityOpenLoop` | 速度开环控制（无反馈） |
-| `VelocitySensorless` | V/F 启动 → SMO + PLL 无感闭环，平滑切换 |
-| `PositionSensorless` | 尚未实现 |
+| `OpenLoopVelocity` | 速度开环控制（无反馈） |
+| `SensorlessVelocity` | V/F 启动 → SMO + PLL 无感闭环，平滑切换 |
 
 ## 这个库不做什么
 

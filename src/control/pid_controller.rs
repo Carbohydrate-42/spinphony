@@ -26,6 +26,7 @@ pub struct PIDControllerState {
 	pub integral: f32,
 	pub prev_error: f32,
 	pub output: f32,
+	derivative_initialized: bool,
 }
 
 pub struct PIDController {
@@ -41,6 +42,12 @@ impl PIDController {
 	}
 
 	fn compute_d(&mut self, error: f32, dt: f32) -> f32 {
+		if !self.state.derivative_initialized {
+			self.state.prev_error = error;
+			self.state.derivative_initialized = true;
+			return 0.0;
+		}
+
 		let derivative = (error - self.state.prev_error) / dt;
 		self.state.prev_error = error;
 		self.param.kd * derivative
@@ -54,7 +61,11 @@ impl PIDController {
 		self.state.integral += error * dt;
 
 		if let Some(limit) = self.param.integral_limit {
-			self.state.integral = self.state.integral.clamp(-limit, limit);
+			let ki = self.param.ki.abs();
+			if ki > 0.0 {
+				let max_integral = limit.abs() / ki;
+				self.state.integral = self.state.integral.clamp(-max_integral, max_integral);
+			}
 		}
 	}
 
@@ -82,6 +93,7 @@ impl DynamicSystem for PIDController {
 				integral: 0.0,
 				prev_error: 0.0,
 				output: 0.0,
+				derivative_initialized: false,
 			},
 		}
 	}
@@ -91,7 +103,9 @@ impl DynamicSystem for PIDController {
 	}
 
 	fn update(&mut self, dt: f32) {
-		debug_assert!(dt > 0.0);
+		if dt <= 0.0 {
+			return;
+		}
 
 		let error = self.input;
 

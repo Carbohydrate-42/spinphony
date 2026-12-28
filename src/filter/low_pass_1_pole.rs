@@ -37,7 +37,7 @@ impl DynamicSystem for LowPass1Pole {
 	///
 	/// 连续形式 $dy/dt=(x−y)/Tf$
 	///
-	/// 离散近似, 令 $dy/dt = (y[k]-y[k-1])/dt$ 得到 $y[k]=ay[k−1]+(1−a)x[k], a=1−dt/Tf$
+	/// 离散实现: $a = Tf/(Tf + dt)$, $y[k] = a y[k-1] + (1-a) x[k]$
 	fn update(&mut self, dt: f32) {
 		if dt <= 0.0 {
 			return;

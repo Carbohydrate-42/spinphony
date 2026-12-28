@@ -1,7 +1,7 @@
 use crate::driver::angle_encoder_as5600::AngleEncoderAs5600;
 use crate::driver::bldc_motor_2208::BldcMotor2208;
 use crate::driver::two_shunt_current_sensor_ina240a2::TwoShuntCurrentSensorIna240a2;
-use spinphony::control::motor_controller::{MotorControlMode, MotorController, MotorControllerInput, MotorControllerParam};
+use spinphony::motor_runner::{MotorControlMode, MotorRunner, MotorRunnerInput, MotorRunnerParam};
 use spinphony::control::pid_controller::PIDControllerParam;
 use spinphony::control::pos_vel_curr_cascade_controller::{PosVelCurrCascadeControllerInput, PosVelCurrCascadeControllerParam};
 use spinphony::control::voltage_frequency_launcher::VoltageFrequencyLauncherParam;
@@ -42,8 +42,8 @@ pub async fn motor_0_no_angle_sensor_control(
 	info!("init triple phase currents for motor 0: {}", triple_phase_current_measurer.read_phase_currents());
 
 	// part 2. motor-controller init
-	let mut motor_controller = MotorController::new(
-		MotorControllerParam {
+	let mut motor_controller = MotorRunner::new(
+		MotorRunnerParam {
 			position_velocity_current_cascade_controller_param: PosVelCurrCascadeControllerParam {
 				position_loop_pid_param: PIDControllerParam {
 					kp: 5.0,
@@ -68,7 +68,7 @@ pub async fn motor_0_no_angle_sensor_control(
 					output_limit: Some(6.0),
 					integral_limit: Some(6.0),
 				},
-				mode: MotorControlMode::VelocitySensorless,
+				loop_dividers: Default::default(),
 			},
 			voltage_frequency_launcher_param: VoltageFrequencyLauncherParam {
 				velocity_start: 0.0,
@@ -76,9 +76,11 @@ pub async fn motor_0_no_angle_sensor_control(
 				ramp_time: 5.0,
 				v_f_ratio: (bldc_motor.voltage_power_supply / 2.0) / (TARGET_VEL_RAD_S),
 			},
+			sensorless_velocity_param: Default::default(),
 			voltage_power_supply: bldc_motor.voltage_power_supply,
 			pole_pairs: bldc_motor.pole_pairs,
 			zero_position_angle: 0.0,
+			mode: MotorControlMode::SensorlessVelocity,
 		}
 	);
 
@@ -89,6 +91,7 @@ pub async fn motor_0_no_angle_sensor_control(
 			r_s: bldc_motor.r_s,
 			smo_h: 0.3,
 			smo_limit: 0.5,
+			lpf_tf: 0.001,
 		},
 		phase_lock_loop_angle_observer_param: PhaseLockLoopAngleObserverParam {
 			pid_param: PIDControllerParam {
@@ -98,6 +101,7 @@ pub async fn motor_0_no_angle_sensor_control(
 				output_limit: None,
 				integral_limit: None,
 			},
+			lpf_tf: 0.0008,
 		},
 	});
 
@@ -150,9 +154,9 @@ pub async fn motor_0_no_angle_sensor_control(
 		electrical_angle_smo_prev = electrical_angle_smo;
 
 		// foc controller
-		motor_controller.set_input(MotorControllerInput {
+		motor_controller.set_input(MotorRunnerInput {
 			position_velocity_current_cascade_controller_input:
-			PosVelCurrCascadeControllerInput::for_velocity_sensorless(
+			PosVelCurrCascadeControllerInput::for_sensorless_velocity(
 				TARGET_VEL_RAD_S,
 				Angle::wrap_to_pi(electrical_angle_smo / (bldc_motor.pole_pairs as f32)),
 				vel_meas_smo,

@@ -6,7 +6,7 @@ pub struct FrequencyDivider {
 
 impl FrequencyDivider {
 	pub fn new(div: u32) -> Self {
-		Self { div, cnt: 0 }
+		Self { div: div.max(1), cnt: 0 }
 	}
 
 	#[inline(always)]

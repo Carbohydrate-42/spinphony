@@ -1,0 +1,269 @@
+use core::f32::consts::PI;
+
+use spinphony::control::pid_controller::{PIDController, PIDControllerParam};
+use spinphony::control::pos_vel_curr_cascade_controller::{
+	PosVelCurrCascadeControllerInput, PosVelCurrCascadeControllerParam,
+};
+use spinphony::control::open_loop_velocity::{
+	OpenLoopVelocity, OpenLoopVelocityInput, OpenLoopVelocityParam,
+};
+use spinphony::control::sensorless_velocity::{
+	SensorlessVelocity, SensorlessVelocityInput, SensorlessVelocityParam,
+	SensorlessVelocityState,
+};
+use spinphony::control::voltage_frequency_launcher::{
+	VoltageFrequencyLauncher, VoltageFrequencyLauncherParam,
+};
+use spinphony::core::dynamic_system::DynamicSystem;
+use spinphony::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
+use spinphony::math::angle::Angle;
+use spinphony::math::transforms::CoordinateTransform;
+use spinphony::modulation::modulator::Modulator;
+use spinphony::motor_runner::{MotorControlMode, MotorRunner, MotorRunnerInput, MotorRunnerParam};
+
+fn assert_close(actual: f32, expected: f32, eps: f32) {
+	assert!(
+		(actual - expected).abs() <= eps,
+		"expected {expected}, got {actual} (eps {eps})"
+	);
+}
+
+#[test]
+fn angle_wrapping_works() {
+	assert_close(Angle::wrap_to_pi(0.1), 0.1, 1e-6);
+	assert_close(Angle::wrap_to_pi(3.0 * PI), -PI, 1e-5);
+	assert_close(Angle::wrap_to_pi(-3.0 * PI), -PI, 1e-5);
+	assert_close(Angle::diff(0.1, 2.0 * PI - 0.1), 0.2, 1e-5);
+	assert_close(Angle::wrap_to_0_to_2pi(-PI / 2.0), 1.5 * PI, 1e-5);
+	assert_close(Angle::wrap_to_0_to_2pi(2.0 * PI), 0.0, 1e-5);
+}
+
+#[test]
+fn transform_roundtrip_matches_input() {
+	let (a, b, c) = (0.6, -0.2, -0.4);
+
+	let (alpha, beta) = CoordinateTransform::clarke(a, b, c);
+	let (a2, b2, c2) = CoordinateTransform::inverse_clarke(alpha, beta);
+	assert_close(a2, a, 1e-6);
+	assert_close(b2, b, 1e-6);
+	assert_close(c2, c, 1e-6);
+
+	let theta = 0.7;
+	let (d, q) = CoordinateTransform::park(alpha, beta, theta);
+	let (alpha2, beta2) = CoordinateTransform::inverse_park(d, q, theta);
+	assert_close(alpha2, alpha, 1e-6);
+	assert_close(beta2, beta, 1e-6);
+}
+
+#[test]
+fn spwm_applies_vbus_bias_once() {
+	let vbus = 24.0;
+	let m = Modulator::new(vbus);
+	let (ua, ub, uc) = m.spwm(1.0, 0.0, 0.0);
+
+	// centered phase voltages are (1.0, -0.5, -0.5), plus vbus / 2
+	assert_close(ua, 13.0, 1e-4);
+	assert_close(ub, 11.5, 1e-4);
+	assert_close(uc, 11.5, 1e-4);
+}
+
+#[test]
+fn svpwm_classic_matches_min_max_and_stays_in_range() {
+	let vbus = 24.0;
+	let m = Modulator::new(vbus);
+
+	let samples = [
+		(0.0, 0.0),
+		(5.0, 0.0),
+		(0.0, 5.0),
+		(5.0, 3.0),
+		(-5.0, 1.0),
+	];
+
+	for (ud, uq) in samples {
+		for theta in [0.0, 0.3, PI / 2.0, 2.0 * PI / 3.0, -1.1] {
+			let a = m.svpwm_with_vbus_bias(ud, uq, theta);
+			let b = m.svpwm_classic(ud, uq, theta);
+
+			for v in [a.0, a.1, a.2, b.0, b.1, b.2] {
+				assert!(v.is_finite());
+				assert!((0.0..=vbus).contains(&v), "phase voltage {v} out of range");
+			}
+
+			assert_close(a.0, b.0, 1e-3);
+			assert_close(a.1, b.1, 1e-3);
+			assert_close(a.2, b.2, 1e-3);
+		}
+	}
+}
+
+#[test]
+fn svpwm_clamps_reference_magnitude() {
+	let vbus = 24.0;
+	let m = Modulator::new(vbus);
+	let (ua, ub, uc) = m.svpwm(100.0, 0.0, 0.0);
+
+	for v in [ua, ub, uc] {
+		assert!(v.is_finite());
+		assert!(v.abs() <= vbus * 0.5 + 1e-3);
+	}
+}
+
+#[test]
+fn pid_first_update_has_no_derivative_spike() {
+	let mut pid = PIDController::new(PIDControllerParam {
+		kp: 0.0,
+		ki: 0.0,
+		kd: 1.0,
+		output_limit: None,
+		integral_limit: None,
+	});
+
+	pid.set_input(10.0);
+	pid.update(0.01);
+	assert_close(pid.output(), 0.0, 1e-6);
+
+	pid.set_input(10.0);
+	pid.update(0.01);
+	assert_close(pid.output(), 0.0, 1e-6);
+
+	pid.set_input(11.0);
+	pid.update(0.01);
+	assert_close(pid.output(), 100.0, 1e-3);
+}
+
+#[test]
+fn pid_integral_limit_limits_integral_term() {
+	let mut pid = PIDController::new(PIDControllerParam {
+		kp: 0.0,
+		ki: 10.0,
+		kd: 0.0,
+		output_limit: None,
+		integral_limit: Some(2.0),
+	});
+
+	pid.set_input(1.0);
+	for _ in 0..1000 {
+		pid.update(0.1);
+	}
+
+	assert_close(pid.output(), 2.0, 1e-3);
+}
+
+#[test]
+fn low_pass_1_pole_uses_exact_discretization() {
+	let mut lpf = LowPass1Pole::new(LowPass1PoleParam { tf: 0.01 });
+	lpf.set_input(1.0);
+	lpf.update(0.01);
+	assert_close(lpf.output(), 0.5, 1e-6);
+}
+
+#[test]
+fn voltage_frequency_launcher_ramps_and_handles_zero_ramp_time() {
+	let mut launcher = VoltageFrequencyLauncher::new(VoltageFrequencyLauncherParam {
+		velocity_start: 0.0,
+		velocity_end: 10.0,
+		ramp_time: 1.0,
+		v_f_ratio: 0.5,
+	});
+	launcher.launch();
+
+	for _ in 0..200 {
+		launcher.set_input(());
+		launcher.update(0.01);
+	}
+
+	assert!(launcher.finished());
+	let output = launcher.output();
+	assert_close(output.velocity, 10.0, 1e-3);
+	assert_close(output.uq, 5.0, 1e-3);
+
+	let mut zero_ramp = VoltageFrequencyLauncher::new(VoltageFrequencyLauncherParam {
+		velocity_start: 0.0,
+		velocity_end: 10.0,
+		ramp_time: 0.0,
+		v_f_ratio: 0.5,
+	});
+	zero_ramp.launch();
+	zero_ramp.update(0.01);
+	let output = zero_ramp.output();
+	assert!(output.velocity.is_finite());
+	assert!(output.uq.is_finite());
+}
+
+#[test]
+fn open_loop_velocity_integrates_electrical_angle() {
+	let mut drive = OpenLoopVelocity::new(OpenLoopVelocityParam { pole_pairs: 2 });
+	drive.set_input(OpenLoopVelocityInput {
+		velocity_ref: 10.0,
+		voltage_ref: 5.0,
+	});
+	drive.update(0.1);
+
+	let out = drive.output();
+	assert_close(out.ud, 0.0, 1e-6);
+	assert_close(out.uq, 5.0, 1e-6);
+	assert_close(out.theta, 2.0, 1e-5);
+}
+
+#[test]
+fn sensorless_velocity_enters_closed_loop() {
+	let mut sensorless = SensorlessVelocity::new(
+		4,
+		VoltageFrequencyLauncherParam {
+			velocity_start: 0.0,
+			velocity_end: 0.0,
+			ramp_time: 0.0,
+			v_f_ratio: 0.0,
+		},
+		SensorlessVelocityParam {
+			theta_err_limit: 0.05,
+			uq_err_limit: 0.005,
+			blend_time: 0.1,
+		},
+	);
+
+	sensorless.set_input(SensorlessVelocityInput {
+		position_meas: 0.0,
+		velocity_ref: 0.0,
+		uq_closed_loop: 0.0,
+	});
+	sensorless.update(0.01);
+	assert_eq!(sensorless.output().state, SensorlessVelocityState::Transition);
+
+	for _ in 0..20 {
+		sensorless.update(0.01);
+	}
+	assert_eq!(sensorless.output().state, SensorlessVelocityState::ClosedLoop);
+}
+
+#[test]
+fn motor_runner_open_loop_produces_valid_duties() {
+	let vbus = 24.0;
+	let mut mc = MotorRunner::new(MotorRunnerParam {
+		position_velocity_current_cascade_controller_param: PosVelCurrCascadeControllerParam {
+			current_loop_pid_param: PIDControllerParam::default(),
+			velocity_loop_pid_param: PIDControllerParam::default(),
+			position_loop_pid_param: PIDControllerParam::default(),
+			loop_dividers: Default::default(),
+		},
+		voltage_frequency_launcher_param: VoltageFrequencyLauncherParam::default(),
+		sensorless_velocity_param: Default::default(),
+		voltage_power_supply: vbus,
+		pole_pairs: 7,
+		zero_position_angle: 0.0,
+		mode: MotorControlMode::OpenLoopVelocity,
+	});
+
+	mc.set_input(MotorRunnerInput {
+		position_velocity_current_cascade_controller_input:
+			PosVelCurrCascadeControllerInput::for_open_loop_velocity(5.0, 10.0),
+	});
+	mc.update(0.001);
+
+	let (ua, ub, uc) = mc.output();
+	for v in [ua, ub, uc] {
+		assert!(v.is_finite());
+		assert!((0.0..=vbus).contains(&v));
+	}
+}

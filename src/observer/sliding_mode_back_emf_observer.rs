@@ -9,6 +9,8 @@ pub struct SlidingModeBackEmfParam {
 	/// smo gain
 	pub smo_h: f32,
 	pub smo_limit: f32,
+	/// 反电动势估计后的低通滤波时间常数 /s
+	pub lpf_tf: f32,
 }
 
 pub struct SlidingModeBackEmfInput {
@@ -58,6 +60,7 @@ impl DynamicSystem for SlidingModeBackEmfObserver {
 	type Output = (f32, f32);
 
 	fn new(param: Self::Param) -> Self {
+		let lpf_tf = param.lpf_tf;
 		Self {
 			param,
 			input: SlidingModeBackEmfInput {
@@ -74,8 +77,8 @@ impl DynamicSystem for SlidingModeBackEmfObserver {
 				i_alpha_est: 0.0,
 				i_beta_est: 0.0,
 			},
-			low_pass1pole_alpha: LowPass1Pole::new(LowPass1PoleParam { tf: 0.001 }),
-			low_pass1pole_beta: LowPass1Pole::new(LowPass1PoleParam { tf: 0.001 }),
+			low_pass1pole_alpha: LowPass1Pole::new(LowPass1PoleParam { tf: lpf_tf }),
+			low_pass1pole_beta: LowPass1Pole::new(LowPass1PoleParam { tf: lpf_tf }),
 		}
 	}
 

@@ -1,7 +1,7 @@
 use crate::driver::angle_encoder_as5600::AngleEncoderAs5600;
 use crate::driver::bldc_motor_2208::BldcMotor2208;
 use crate::driver::two_shunt_current_sensor_ina240a2::TwoShuntCurrentSensorIna240a2;
-use spinphony::control::motor_controller::{MotorControlMode, MotorController, MotorControllerInput, MotorControllerParam};
+use spinphony::motor_runner::{MotorControlMode, MotorRunner, MotorRunnerInput, MotorRunnerParam};
 use spinphony::control::pid_controller::PIDControllerParam;
 use spinphony::control::pos_vel_curr_cascade_controller::{PosVelCurrCascadeControllerInput, PosVelCurrCascadeControllerParam};
 use spinphony::control::voltage_frequency_launcher::VoltageFrequencyLauncherParam;
@@ -37,8 +37,8 @@ pub async fn motor_0_control_task(
 	info!("init triple phase currents for motor 0: {}", triple_phase_current_measurer.read_phase_currents());
 
 	// part 2. foc-controller init
-	let mut foc_controller = MotorController::new(
-		MotorControllerParam {
+	let mut foc_controller = MotorRunner::new(
+		MotorRunnerParam {
 			position_velocity_current_cascade_controller_param: PosVelCurrCascadeControllerParam {
 				position_loop_pid_param: PIDControllerParam {
 					kp: 5.0,
@@ -63,12 +63,14 @@ pub async fn motor_0_control_task(
 					output_limit: Some(6.0),
 					integral_limit: Some(6.0),
 				},
-				mode: MotorControlMode::VelocityOpenLoop,
+				loop_dividers: Default::default(),
 			},
 			voltage_frequency_launcher_param: VoltageFrequencyLauncherParam::default(),
+			sensorless_velocity_param: Default::default(),
 			voltage_power_supply: bldc_motor.voltage_power_supply,
 			pole_pairs: bldc_motor.pole_pairs,
 			zero_position_angle: 0.0,
+			mode: MotorControlMode::OpenLoopVelocity,
 		}
 	);
 
@@ -134,10 +136,10 @@ pub async fn motor_0_control_task(
 		let current_meas = iq_meas;
 
 		// do update
-		foc_controller.set_input(MotorControllerInput {
+		foc_controller.set_input(MotorRunnerInput {
 			position_velocity_current_cascade_controller_input:
 
-			PosVelCurrCascadeControllerInput::for_velocity_open_loop(
+			PosVelCurrCascadeControllerInput::for_open_loop_velocity(
 				torque_ref,
 				TARGET_VEL_RAD_S,
 			)

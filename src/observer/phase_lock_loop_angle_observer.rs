@@ -6,6 +6,8 @@ use crate::math::transforms::CoordinateTransform;
 
 pub struct PhaseLockLoopAngleObserverParam {
 	pub pid_param: PIDControllerParam,
+	/// 电角速度输出低通滤波时间常数 /s
+	pub lpf_tf: f32,
 }
 
 pub struct PhaseLockLoopAngleObserverState {
@@ -43,6 +45,7 @@ impl DynamicSystem for PhaseLockLoopAngleObserver {
 		let kd = param.pid_param.kd;
 		let output_limit = param.pid_param.output_limit;
 		let integral_limit = param.pid_param.integral_limit;
+		let lpf_tf = param.lpf_tf;
 
 		Self {
 			input: PhaseLockLoopAngleObserverInput {
@@ -53,9 +56,7 @@ impl DynamicSystem for PhaseLockLoopAngleObserver {
 				electrical_angle: 0.0,
 				electrical_velocity: 0.0,
 			},
-			low_pass1pole: LowPass1Pole::new(LowPass1PoleParam {
-				tf: 0.0008,
-			}),
+			low_pass1pole: LowPass1Pole::new(LowPass1PoleParam { tf: lpf_tf }),
 			pid_controller: PIDController::new(PIDControllerParam {
 				kp,
 				ki,

@@ -1,4 +1,3 @@
-use crate::control::motor_controller::MotorControlMode;
 use crate::control::pid_controller::{PIDController, PIDControllerParam};
 use crate::core::dynamic_system::DynamicSystem;
 use crate::core::frequency_divider::FrequencyDivider;
@@ -6,12 +5,41 @@ use crate::math::angle::Angle;
 use core::f32::consts::PI;
 use defmt_or_log::debug;
 
+/// 级联控制器支持的模式
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CascadeMode {
+	Position,
+	Velocity,
+	Current,
+}
+
+/// 级联控制各环的分频系数
+#[derive(Debug, Clone, Copy)]
+pub struct LoopDividers {
+	/// 电流环分频系数（1 = 每个控制周期都计算）
+	pub current: u32,
+	/// 速度环分频系数
+	pub velocity: u32,
+	/// 位置环分频系数
+	pub position: u32,
+}
+
+impl Default for LoopDividers {
+	fn default() -> Self {
+		Self {
+			current: 1,
+			velocity: 20,
+			position: 100,
+		}
+	}
+}
+
 pub struct PosVelCurrCascadeControllerParam {
 	pub current_loop_pid_param: PIDControllerParam,
 	pub velocity_loop_pid_param: PIDControllerParam,
 	pub position_loop_pid_param: PIDControllerParam,
 
-	pub mode: MotorControlMode,
+	pub loop_dividers: LoopDividers,
 }
 
 pub struct PosVelCurrCascadeControllerState {
@@ -46,20 +74,6 @@ impl Default for PosVelCurrCascadeControllerInput {
 }
 
 impl PosVelCurrCascadeControllerInput {
-	#[deprecated]
-	pub fn for_velocity_measure_by_position(
-		position_meas: f32,
-		velocity_ref: f32,
-		current_meas: f32,
-	) -> Self {
-		Self {
-			position_meas,
-			velocity_ref,
-			current_meas,
-			..Default::default()
-		}
-	}
-
 	pub fn for_position(
 		position_ref: f32,
 		position_meas: f32,
@@ -90,7 +104,7 @@ impl PosVelCurrCascadeControllerInput {
 		}
 	}
 
-	pub fn for_velocity_sensorless(
+	pub fn for_sensorless_velocity(
 		velocity_ref: f32,
 		position_meas: f32,
 		velocity_meas: f32,
@@ -116,7 +130,7 @@ impl PosVelCurrCascadeControllerInput {
 		}
 	}
 
-	pub fn for_velocity_open_loop(
+	pub fn for_open_loop_velocity(
 		torque_ref: f32,
 		velocity_ref: f32,
 	) -> Self {
@@ -129,7 +143,7 @@ impl PosVelCurrCascadeControllerInput {
 }
 
 pub struct PosVelCurrCascadeController {
-	pub mode: MotorControlMode,
+	mode: CascadeMode,
 
 	input: PosVelCurrCascadeControllerInput,
 	state: PosVelCurrCascadeControllerState,
@@ -142,6 +156,12 @@ pub struct PosVelCurrCascadeController {
 	velocity_loop_div: FrequencyDivider,
 	position_loop_div: FrequencyDivider,
 	log_print_div: FrequencyDivider,
+}
+
+impl PosVelCurrCascadeController {
+	pub fn set_mode(&mut self, mode: CascadeMode) {
+		self.mode = mode;
+	}
 }
 
 impl DynamicSystem for PosVelCurrCascadeController {
@@ -159,12 +179,12 @@ impl DynamicSystem for PosVelCurrCascadeController {
 			velocity_loop_pid: PIDController::new(param.velocity_loop_pid_param),
 			position_loop_pid: PIDController::new(param.position_loop_pid_param),
 
-			current_loop_div: FrequencyDivider::new(1),
-			velocity_loop_div: FrequencyDivider::new(20),
-			position_loop_div: FrequencyDivider::new(100),
+			current_loop_div: FrequencyDivider::new(param.loop_dividers.current),
+			velocity_loop_div: FrequencyDivider::new(param.loop_dividers.velocity),
+			position_loop_div: FrequencyDivider::new(param.loop_dividers.position),
 			log_print_div: FrequencyDivider::new(500),
 
-			mode: param.mode,
+			mode: CascadeMode::Velocity,
 		}
 	}
 
@@ -174,7 +194,7 @@ impl DynamicSystem for PosVelCurrCascadeController {
 
 	fn update(&mut self, dt: f32) {
 		// position-loop
-		let velocity_ref = if self.mode == MotorControlMode::Position {
+		let velocity_ref = if self.mode == CascadeMode::Position {
 			if self.position_loop_div.tick()
 			{
 				let pos_dt = dt * self.position_loop_div.div as f32;
@@ -191,11 +211,7 @@ impl DynamicSystem for PosVelCurrCascadeController {
 		};
 
 		// velocity-loop
-		let current_ref = if self.mode == MotorControlMode::Position
-			|| self.mode == MotorControlMode::Velocity
-			// sensorless
-			|| self.mode == MotorControlMode::VelocitySensorless
-		{
+		let current_ref = if matches!(self.mode, CascadeMode::Position | CascadeMode::Velocity) {
 			if self.velocity_loop_div.tick() {
 				let vel_dt = dt * self.velocity_loop_div.div as f32;
 				self.velocity_loop_pid.set_input(velocity_ref - self.input.velocity_meas);
@@ -207,20 +223,11 @@ impl DynamicSystem for PosVelCurrCascadeController {
 		};
 
 		// current-loop
-		let torque_ref = if self.mode == MotorControlMode::Position
-			|| self.mode == MotorControlMode::Velocity
-			|| self.mode == MotorControlMode::Current
-			// sensorless
-			|| self.mode == MotorControlMode::VelocitySensorless
-		{
-			if self.current_loop_div.tick() {
-				self.current_loop_pid.set_input(current_ref - self.input.current_meas);
-				self.current_loop_pid.update(dt);
-			}
-			self.current_loop_pid.output()
-		} else {
-			self.input.torque_ref
-		};
+		if self.current_loop_div.tick() {
+			self.current_loop_pid.set_input(current_ref - self.input.current_meas);
+			self.current_loop_pid.update(dt);
+		}
+		let torque_ref = self.current_loop_pid.output();
 
 		if self.log_print_div.tick() {
 			debug!(
