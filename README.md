@@ -6,7 +6,7 @@ A `#![no_std]` Field-Oriented Control (FOC) library for BLDC / PMSM motors, writ
 
 > **Note:** This library is still at a very early stage — it's currently a personal hobby project, and I'll keep updating it when I have time 😀
 
-Spinphony is designed for bare-metal embedded targets: no heap allocation, `f32` math backed by [`libm`](https://crates.io/crates/libm), and optional logging gated by [`defmt-or-log`](https://crates.io/crates/defmt-or-log) (`defmt` or `log` feature). Every component implements a unified `DynamicSystem` trait, so controllers, observers and filters compose the same way.
+Spinphony is designed for bare-metal embedded targets: no heap allocation, `f32` math backed by [`libm`](https://crates.io/crates/libm), and optional logging gated by [`defmt-or-log`](https://crates.io/crates/defmt-or-log) (`defmt` or `log` feature). Every component implements a unified `ResetableSystem` trait (aliased as `System`), so controllers, observers and filters compose the same way.
 
 > The name is a pun — *spin* + *symphony*. Yes, it can also play music on your motor (see `examples/motor_singing`).
 
@@ -18,7 +18,7 @@ Spinphony is designed for bare-metal embedded targets: no heap allocation, `f32`
 - **Control modes** — position / velocity / current closed loop, velocity open loop, and sensorless velocity control with V/F launch and a smooth open-loop → closed-loop transition
 - **Sensorless observers** — sliding-mode back-EMF observer + PLL angle observer, plus an angular velocity calculator
 - **Filters** — first-order (single-pole) low-pass filter
-- **Examples** — a host-runnable motor singing demo (`cargo run --example motor_singing`), built on the core `DynamicSystem` blocks
+- **Examples** — a host-runnable motor singing demo (`cargo run --example motor_singing`), built on the core `System` blocks
 - **Highly portable** — thanks to the embedded-rust ecosystem's reusable cross-platform abstractions, projects like `svd2rust` (PAC generation), and async runtimes like [embassy](https://github.com/embassy-rs/embassy), this library can be ported almost seamlessly to any MCU with a published SVD file
 
 ## Getting Started
@@ -37,10 +37,10 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 | `math` | `CoordinateTransform` (Clarke / Park transforms), `Angle` wrapping helpers |
 | `modulation` | `Modulator` — SPWM / SVPWM, voltage limiting, DC-bus bias |
 | `control` | `PosVelCurrCascadeController`, `PIDController`, `OpenLoopVelocity`, `SensorlessVelocity`, `VoltageFrequencyLauncher` |
-| `motor_runner` | Top-level `MotorRunner`: global params, per-mode config (`MotorRunnerModeParam`), mode dispatch, modulation output |
+| `motor_runner` | Top-level `MotorRunner`: global params, per-mode config (`MotorRunnerModeParam`), mode dispatch, reset/stop lifecycle, modulation output |
 | `observer` | `AngleObserver` (SMO + PLL), `SlidingModeBackEmfObserver`, `PhaseLockLoopAngleObserver`, `AngularVelocityCalculator` |
 | `filter` | `LowPass1Pole` |
-| `core` | `DynamicSystem` trait, `FrequencyDivider`, `ExecutionLimiter` |
+| `core` | `ResetableSystem` trait (alias `System`), `FrequencyDivider`, `ExecutionLimiter` |
 | `examples/motor_singing` | Oscillator, melody player, MIDI note table and Canon in D demo (moved out of the library) |
 | `examples/esp32-dengfocv4` | ESP32 + embassy FOC example (standalone crate, build with the esp toolchain) |
 | `examples/stm32h743iit6-embedfire-motor-control` | STM32H743 + embassy FOC example (standalone crate) |
@@ -48,7 +48,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 ## Quick Start
 
 ```rust
-use spinphony::core::dynamic_system::DynamicSystem;
+use spinphony::core::system::System;
 use spinphony::motor_runner::{
     MotorRunner, MotorRunnerInput, MotorRunnerModeParam, MotorRunnerParam,
 };

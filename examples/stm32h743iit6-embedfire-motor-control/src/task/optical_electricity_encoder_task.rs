@@ -1,5 +1,5 @@
 use crate::driver::optical_electricity_encoder_v2::EncoderSensor;
-use spinphony::core::dynamic_system::DynamicSystem;
+use spinphony::core::system::System;
 use spinphony::filter::low_pass_1_pole::LowPass1PoleParam;
 use spinphony::math::angle::Angle;
 use spinphony::observer::angular_velocity_calculator::{AngularVelocityCalculator, AngularVelocityCalculatorParam};

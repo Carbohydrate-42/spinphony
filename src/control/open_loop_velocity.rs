@@ -1,4 +1,4 @@
-use crate::core::dynamic_system::DynamicSystem;
+use crate::core::system::ResetableSystem;
 use crate::math::angle::Angle;
 
 #[derive(Debug, Clone, Copy)]
@@ -31,7 +31,7 @@ pub struct OpenLoopVelocity {
 	state: OpenLoopVelocityState,
 }
 
-impl DynamicSystem for OpenLoopVelocity {
+impl ResetableSystem for OpenLoopVelocity {
 	type Param = OpenLoopVelocityParam;
 	type State = OpenLoopVelocityState;
 	type Input = OpenLoopVelocityInput;
@@ -63,5 +63,13 @@ impl DynamicSystem for OpenLoopVelocity {
 			uq: self.input.voltage_ref,
 			theta: self.state.theta,
 		}
+	}
+
+	fn reset(&mut self) {
+		self.input = OpenLoopVelocityInput {
+			velocity_ref: 0.0,
+			voltage_ref: 0.0,
+		};
+		self.state.theta = 0.0;
 	}
 }

@@ -1,4 +1,4 @@
-use spinphony::core::dynamic_system::DynamicSystem;
+use spinphony::core::system::System;
 use spinphony::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
 use embassy_stm32::adc::{Adc, AdcChannel, BasicAdcRegs};
 

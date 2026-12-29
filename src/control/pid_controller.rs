@@ -1,4 +1,4 @@
-use crate::core::dynamic_system::DynamicSystem;
+use crate::core::system::ResetableSystem;
 
 #[derive(Debug, Clone, Copy)]
 pub struct PIDControllerParam {
@@ -80,7 +80,7 @@ impl PIDController {
 
 }
 
-impl DynamicSystem for PIDController {
+impl ResetableSystem for PIDController {
 	type Param = PIDControllerParam;
 	type State = PIDControllerState;
 	type Input = f32;
@@ -135,5 +135,13 @@ impl DynamicSystem for PIDController {
 
 	fn output(&self) -> Self::Output {
 		self.state.output
+	}
+
+	fn reset(&mut self) {
+		self.input = 0.0;
+		self.state.integral = 0.0;
+		self.state.prev_error = 0.0;
+		self.state.output = 0.0;
+		self.state.derivative_initialized = false;
 	}
 }

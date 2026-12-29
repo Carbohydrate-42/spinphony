@@ -8,7 +8,7 @@ use spinphony::motor_runner::{
 use spinphony::control::pid_controller::PIDControllerParam;
 use spinphony::control::pos_vel_curr_cascade_controller::{PosVelCurrCascadeControllerInput, PosVelCurrCascadeControllerParam};
 use spinphony::control::voltage_frequency_launcher::VoltageFrequencyLauncherParam;
-use spinphony::core::dynamic_system::DynamicSystem;
+use spinphony::core::system::System;
 use spinphony::filter::low_pass_1_pole::LowPass1PoleParam;
 use spinphony::math::angle::Angle;
 use spinphony::math::transforms::CoordinateTransform;

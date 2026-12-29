@@ -18,7 +18,7 @@ use music::melody_player::MelodyPlayer;
 use music::music_note::Note;
 use music::oscillator::{OscInput, OscParam, Oscillator};
 use music::standard_test_note;
-use spinphony::core::dynamic_system::DynamicSystem;
+use spinphony::core::system::System;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum Track {

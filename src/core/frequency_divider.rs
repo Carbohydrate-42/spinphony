@@ -9,6 +9,10 @@ impl FrequencyDivider {
 		Self { div: div.max(1), cnt: 0 }
 	}
 
+	pub fn reset(&mut self) {
+		self.cnt = 0;
+	}
+
 	#[inline(always)]
 	pub fn tick(&mut self) -> bool {
 		self.cnt += 1;

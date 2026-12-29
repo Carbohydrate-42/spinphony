@@ -30,7 +30,7 @@ use embassy_stm32::timer::simple_pwm::PwmPin;
 use embassy_stm32::timer::{qei, Channel};
 use embassy_stm32::{bind_interrupts, dma, exti, interrupt, peripherals, timer, Peri};
 use embassy_time::{Instant, Timer};
-pub use spinphony::core::dynamic_system::DynamicSystem;
+pub use spinphony::core::system::System;
 use {defmt_rtt as _, panic_probe as _};
 
 const CHIP: &str = env!("CHIP");

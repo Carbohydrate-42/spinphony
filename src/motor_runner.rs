@@ -9,7 +9,7 @@ use crate::control::sensorless_velocity::{
 	SensorlessVelocity, SensorlessVelocityInput, SensorlessVelocityParam,
 };
 use crate::control::voltage_frequency_launcher::VoltageFrequencyLauncherParam;
-use crate::core::dynamic_system::DynamicSystem;
+use crate::core::system::ResetableSystem;
 use crate::math::angle::Angle;
 use crate::modulation::modulator::Modulator;
 
@@ -130,6 +130,7 @@ pub struct MotorRunner {
 	input: MotorRunnerInput,
 	pub state: MotorRunnerState,
 
+	stopped: bool,
 	zero_position_angle: f32,
 
 	pub modulator: Modulator,
@@ -143,6 +144,25 @@ impl MotorRunner {
 
 	pub fn set_mode(&mut self, mode: MotorRunnerModeParam) {
 		self.runner = MotorRunnerMode::from_param(mode, self.pole_pairs);
+	}
+
+	/// 停止控制更新，并输出零电压矢量。不会清空控制状态，
+	/// 需要重新启动时调用 `start()`，需要清状态时调用 `reset()`。
+	pub fn stop(&mut self) {
+		self.stopped = true;
+		self.state.park_result = (0.0, 0.0, 0.0);
+		self.state.triple_phase_voltage = (0.0, 0.0, 0.0);
+		self.state.triple_phase_voltage_with_vbus_bias =
+			self.modulator.apply_vbus_bias(0.0, 0.0, 0.0);
+	}
+
+	/// 允许控制更新继续运行，不修改已有控制状态。
+	pub fn start(&mut self) {
+		self.stopped = false;
+	}
+
+	pub fn is_stopped(&self) -> bool {
+		self.stopped
 	}
 
 	pub fn mode(&self) -> MotorControlMode {
@@ -170,7 +190,7 @@ impl MotorRunner {
 	}
 }
 
-impl DynamicSystem for MotorRunner {
+impl ResetableSystem for MotorRunner {
 	type Param = MotorRunnerParam;
 	type State = MotorRunnerState;
 	type Input = MotorRunnerInput;
@@ -192,6 +212,7 @@ impl DynamicSystem for MotorRunner {
 				park_result: (0.0, 0.0, 0.0),
 			},
 
+			stopped: false,
 			zero_position_angle: param.zero_position_angle,
 
 			modulator: Modulator::new(param.voltage_power_supply),
@@ -203,6 +224,10 @@ impl DynamicSystem for MotorRunner {
 	}
 
 	fn update(&mut self, dt: f32) {
+		if self.stopped {
+			return;
+		}
+
 		let cascade_input = self
 			.input
 			.position_velocity_current_cascade_controller_input;
@@ -269,5 +294,26 @@ impl DynamicSystem for MotorRunner {
 
 	fn output(&self) -> Self::Output {
 		self.state.triple_phase_voltage_with_vbus_bias
+	}
+
+	fn reset(&mut self) {
+		match &mut self.runner {
+			MotorRunnerMode::Cascade(controller) => controller.reset(),
+			MotorRunnerMode::OpenLoopVelocity(open_loop_velocity) => open_loop_velocity.reset(),
+			MotorRunnerMode::SensorlessVelocity(sensorless) => {
+				sensorless.cascade.reset();
+				sensorless.sensorless_velocity.reset();
+			}
+		}
+
+		self.input = MotorRunnerInput {
+			position_velocity_current_cascade_controller_input: Default::default(),
+		};
+		self.state = MotorRunnerState {
+			triple_phase_voltage_with_vbus_bias: (0.0, 0.0, 0.0),
+			triple_phase_voltage: (0.0, 0.0, 0.0),
+			park_result: (0.0, 0.0, 0.0),
+		};
+		self.stopped = false;
 	}
 }

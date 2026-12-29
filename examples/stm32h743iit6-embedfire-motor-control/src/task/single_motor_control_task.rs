@@ -5,7 +5,7 @@ use crate::driver::triple_shunt_current_sensor_amc1200sdubr::TripleShuntCurrentS
 use spinphony::motor_runner::{MotorRunner, MotorRunnerInput, MotorRunnerModeParam, MotorRunnerParam};
 use spinphony::control::pid_controller::PIDControllerParam;
 use spinphony::control::pos_vel_curr_cascade_controller::{PosVelCurrCascadeControllerInput, PosVelCurrCascadeControllerParam};
-use spinphony::core::dynamic_system::DynamicSystem;
+use spinphony::core::system::System;
 use spinphony::core::frequency_divider::FrequencyDivider;
 use spinphony::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
 use spinphony::math::transforms::CoordinateTransform;

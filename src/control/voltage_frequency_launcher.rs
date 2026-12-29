@@ -1,4 +1,4 @@
-use crate::core::dynamic_system::DynamicSystem;
+use crate::core::system::ResetableSystem;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum VoltageFrequencyLauncherStateFlag {
@@ -60,7 +60,7 @@ impl VoltageFrequencyLauncher {
     }
 }
 
-impl DynamicSystem for VoltageFrequencyLauncher {
+impl ResetableSystem for VoltageFrequencyLauncher {
     type Param = VoltageFrequencyLauncherParam;
     type State = VoltageFrequencyLauncherState;
     type Input = ();
@@ -112,4 +112,19 @@ impl DynamicSystem for VoltageFrequencyLauncher {
             velocity: self.state.velocity,
         }
     }
+
+	fn reset(&mut self) {
+		let acceleration: f32 = if self.param.ramp_time > 0.0 {
+			(self.param.velocity_end - self.param.velocity_start) / self.param.ramp_time
+		} else {
+			0.0
+		};
+
+		self.state = VoltageFrequencyLauncherState {
+			velocity: self.param.velocity_start,
+			acceleration,
+			elapsed: 0.0,
+			flag: VoltageFrequencyLauncherStateFlag::NotStarted,
+		};
+	}
 }

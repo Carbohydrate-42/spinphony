@@ -14,7 +14,7 @@ use spinphony::control::sensorless_velocity::{
 use spinphony::control::voltage_frequency_launcher::{
 	VoltageFrequencyLauncher, VoltageFrequencyLauncherParam,
 };
-use spinphony::core::dynamic_system::DynamicSystem;
+use spinphony::core::system::System;
 use spinphony::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
 use spinphony::math::angle::Angle;
 use spinphony::math::transforms::CoordinateTransform;
@@ -313,4 +313,111 @@ fn motor_runner_sensorless_mode_uses_mode_specific_param() {
 		assert!(v.is_finite());
 		assert!((0.0..=vbus).contains(&v));
 	}
+}
+
+#[test]
+fn pid_reset_clears_integral_and_derivative_state() {
+	let mut pid = PIDController::new(PIDControllerParam {
+		kp: 0.0,
+		ki: 10.0,
+		kd: 1.0,
+		output_limit: None,
+		integral_limit: None,
+	});
+	pid.set_input(1.0);
+	pid.update(0.1);
+	pid.update(0.1);
+	assert!(pid.output() != 0.0);
+
+	pid.reset();
+	assert_close(pid.output(), 0.0, 1e-6);
+
+	pid.set_input(1.0);
+	pid.update(0.1);
+	assert_close(pid.output(), 1.0, 1e-4);
+}
+
+#[test]
+fn sensorless_velocity_reset_returns_to_open_loop() {
+	let mut sensorless = SensorlessVelocity::new(
+		4,
+		VoltageFrequencyLauncherParam {
+			velocity_start: 0.0,
+			velocity_end: 0.0,
+			ramp_time: 0.0,
+			v_f_ratio: 0.0,
+		},
+		SensorlessVelocityParam {
+			theta_err_limit: 0.05,
+			uq_err_limit: 0.005,
+			blend_time: 0.1,
+		},
+	);
+
+	sensorless.set_input(SensorlessVelocityInput {
+		position_meas: 0.0,
+		velocity_ref: 0.0,
+		uq_closed_loop: 0.0,
+	});
+	sensorless.update(0.01);
+	assert_eq!(sensorless.output().state, SensorlessVelocityState::Transition);
+
+	sensorless.reset();
+	let output = sensorless.output();
+	assert_eq!(output.state, SensorlessVelocityState::OpenLoop);
+	assert_close(output.uq, 0.0, 1e-6);
+	assert_close(output.theta, 0.0, 1e-6);
+}
+
+#[test]
+fn motor_runner_stop_holds_zero_voltage_until_start() {
+	let vbus = 24.0;
+	let mut mc = MotorRunner::new(MotorRunnerParam {
+		pole_pairs: 7,
+		voltage_power_supply: vbus,
+		zero_position_angle: 0.0,
+		mode: MotorRunnerModeParam::OpenLoopVelocity,
+	});
+	mc.set_input(MotorRunnerInput {
+		position_velocity_current_cascade_controller_input:
+			PosVelCurrCascadeControllerInput::for_open_loop_velocity(5.0, 10.0),
+	});
+	mc.update(0.001);
+	assert!(!mc.is_stopped());
+
+	mc.stop();
+	assert!(mc.is_stopped());
+	let stopped_output = mc.output();
+	assert_close(stopped_output.0, vbus * 0.5, 1e-4);
+	assert_close(stopped_output.1, vbus * 0.5, 1e-4);
+	assert_close(stopped_output.2, vbus * 0.5, 1e-4);
+
+	mc.update(0.1);
+	assert_eq!(mc.output(), stopped_output);
+
+	mc.start();
+	assert!(!mc.is_stopped());
+	mc.update(0.001);
+}
+
+#[test]
+fn motor_runner_reset_clears_state_and_keeps_zero_angle() {
+	let vbus = 24.0;
+	let mut mc = MotorRunner::new(MotorRunnerParam {
+		pole_pairs: 7,
+		voltage_power_supply: vbus,
+		zero_position_angle: 0.0,
+		mode: MotorRunnerModeParam::OpenLoopVelocity,
+	});
+	mc.set_zero_position_angle(0.5);
+	mc.set_input(MotorRunnerInput {
+		position_velocity_current_cascade_controller_input:
+			PosVelCurrCascadeControllerInput::for_open_loop_velocity(5.0, 10.0),
+	});
+	mc.update(0.001);
+
+	mc.reset();
+	assert_close(mc.get_zero_position_angle(), 0.5, 1e-6);
+	assert_eq!(mc.output(), (0.0, 0.0, 0.0));
+	assert!(!mc.is_stopped());
 }

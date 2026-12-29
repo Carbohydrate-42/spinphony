@@ -1,7 +1,7 @@
 use crate::control::voltage_frequency_launcher::{
 	VoltageFrequencyLauncher, VoltageFrequencyLauncherParam,
 };
-use crate::core::dynamic_system::DynamicSystem;
+use crate::core::system::ResetableSystem;
 use crate::core::execution_limiter::ExecutionLimiter;
 use crate::math::angle::Angle;
 use defmt_or_log::info;
@@ -103,6 +103,30 @@ impl SensorlessVelocity {
 			},
 			execution_limiter: ExecutionLimiter::new(1),
 		}
+	}
+
+	pub fn reset(&mut self) {
+		self.voltage_frequency_launcher.reset();
+		self.voltage_frequency_launcher.launch();
+
+		self.input = SensorlessVelocityInput {
+			position_meas: 0.0,
+			velocity_ref: 0.0,
+			uq_closed_loop: 0.0,
+		};
+		self.state = SensorlessVelocityInternalState {
+			theta_open_loop: 0.0,
+			state: SensorlessVelocityState::OpenLoop,
+			blend: 0.0,
+			uq_open_loop: 0.0,
+			theta_offset: 0.0,
+		};
+		self.output = SensorlessVelocityOutput {
+			uq: 0.0,
+			theta: 0.0,
+			state: SensorlessVelocityState::OpenLoop,
+		};
+		self.execution_limiter.reset();
 	}
 
 	pub fn set_input(&mut self, input: SensorlessVelocityInput) {

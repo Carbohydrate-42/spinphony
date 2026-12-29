@@ -1,4 +1,4 @@
-use crate::core::dynamic_system::DynamicSystem;
+use crate::core::system::ResetableSystem;
 use crate::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
 
 pub struct SlidingModeBackEmfParam {
@@ -53,7 +53,7 @@ impl SlidingModeBackEmfObserver {
 	}
 }
 
-impl DynamicSystem for SlidingModeBackEmfObserver {
+impl ResetableSystem for SlidingModeBackEmfObserver {
 	type Param = SlidingModeBackEmfParam;
 	type State = SlidingModeBackEmfState;
 	type Input = SlidingModeBackEmfInput;
@@ -117,5 +117,24 @@ impl DynamicSystem for SlidingModeBackEmfObserver {
 
 	fn output(&self) -> Self::Output {
 		(self.state.e_alpha_filtered, self.state.e_beta_filtered)
+	}
+
+	fn reset(&mut self) {
+		self.input = SlidingModeBackEmfInput {
+			i_alpha: 0.0,
+			i_beta: 0.0,
+			u_alpha: 0.0,
+			u_beta: 0.0,
+		};
+		self.state = SlidingModeBackEmfState {
+			e_alpha: 0.0,
+			e_beta: 0.0,
+			e_alpha_filtered: 0.0,
+			e_beta_filtered: 0.0,
+			i_alpha_est: 0.0,
+			i_beta_est: 0.0,
+		};
+		self.low_pass1pole_alpha.reset();
+		self.low_pass1pole_beta.reset();
 	}
 }

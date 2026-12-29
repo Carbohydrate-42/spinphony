@@ -4,7 +4,7 @@ use crate::music::music_note::Note;
 use crate::music::oscillator::{OscInput, OscParam, Oscillator};
 use spinphony::motor_runner::{MotorRunner, MotorRunnerModeParam, MotorRunnerParam};
 use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerParam;
-use spinphony::core::dynamic_system::DynamicSystem;
+use spinphony::core::system::System;
 use spinphony::core::frequency_divider::FrequencyDivider;
 use defmt::info;
 use embassy_executor::task;

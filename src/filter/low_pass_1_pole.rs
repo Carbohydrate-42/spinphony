@@ -1,4 +1,4 @@
-use crate::core::dynamic_system::DynamicSystem;
+use crate::core::system::ResetableSystem;
 
 pub struct LowPass1PoleParam {
 	pub tf: f32,
@@ -15,7 +15,7 @@ pub struct LowPass1Pole {
 	state: LowPass1PoleState,
 }
 
-impl DynamicSystem for LowPass1Pole {
+impl ResetableSystem for LowPass1Pole {
 	type Param = LowPass1PoleParam;
 	type State = LowPass1PoleState;
 	type Input = f32;
@@ -48,5 +48,10 @@ impl DynamicSystem for LowPass1Pole {
 
 	fn output(&self) -> Self::Output {
 		self.state.y
+	}
+
+	fn reset(&mut self) {
+		self.input = 0.0;
+		self.state.y = 0.0;
 	}
 }

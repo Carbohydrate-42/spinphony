@@ -1,5 +1,5 @@
 use crate::control::pid_controller::{PIDController, PIDControllerParam};
-use crate::core::dynamic_system::DynamicSystem;
+use crate::core::system::ResetableSystem;
 use crate::core::frequency_divider::FrequencyDivider;
 use crate::math::angle::Angle;
 use core::f32::consts::PI;
@@ -170,7 +170,7 @@ impl PosVelCurrCascadeController {
 	}
 }
 
-impl DynamicSystem for PosVelCurrCascadeController {
+impl ResetableSystem for PosVelCurrCascadeController {
 	type Param = PosVelCurrCascadeControllerParam;
 	type State = PosVelCurrCascadeControllerState;
 	type Input = PosVelCurrCascadeControllerInput;
@@ -255,5 +255,19 @@ impl DynamicSystem for PosVelCurrCascadeController {
 
 	fn output(&self) -> Self::Output {
 		self.state.uq
+	}
+
+	fn reset(&mut self) {
+		self.input = PosVelCurrCascadeControllerInput::default();
+		self.state.uq = 0.0;
+
+		self.current_loop_pid.reset();
+		self.velocity_loop_pid.reset();
+		self.position_loop_pid.reset();
+
+		self.current_loop_div.reset();
+		self.velocity_loop_div.reset();
+		self.position_loop_div.reset();
+		self.log_print_div.reset();
 	}
 }

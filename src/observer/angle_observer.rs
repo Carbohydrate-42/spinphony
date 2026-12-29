@@ -1,4 +1,4 @@
-use crate::core::dynamic_system::DynamicSystem;
+use crate::core::system::ResetableSystem;
 use crate::observer::phase_lock_loop_angle_observer::{PhaseLockLoopAngleObserver, PhaseLockLoopAngleObserverInput, PhaseLockLoopAngleObserverOutput, PhaseLockLoopAngleObserverParam};
 use crate::observer::sliding_mode_back_emf_observer::{SlidingModeBackEmfInput, SlidingModeBackEmfObserver, SlidingModeBackEmfParam};
 
@@ -14,7 +14,7 @@ pub struct AngleObserver {
 	phase_lock_loop_angle_observer: PhaseLockLoopAngleObserver,
 }
 
-impl DynamicSystem for AngleObserver {
+impl ResetableSystem for AngleObserver {
 	type Param = AngleObserverParam;
 	type State = ();
 	type Input = SlidingModeBackEmfInput;
@@ -66,5 +66,16 @@ impl DynamicSystem for AngleObserver {
 	fn output(&self) -> Self::Output {
 		// get PLL output
 		self.phase_lock_loop_angle_observer.output()
+	}
+
+	fn reset(&mut self) {
+		self.input = SlidingModeBackEmfInput {
+			i_alpha: 0.0,
+			i_beta: 0.0,
+			u_alpha: 0.0,
+			u_beta: 0.0,
+		};
+		self.sliding_mode_back_emf_observer.reset();
+		self.phase_lock_loop_angle_observer.reset();
 	}
 }
