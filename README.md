@@ -122,7 +122,7 @@ Spinphony is still far from a production-grade FOC stack. Compared with mature m
 
 ### P0 — Foundation (do first)
 
-- [ ] Motor plant simulator and closed-loop regression tests
+- [x] Basic motor plant simulator (SPMSM + BLDC) and closed-loop regression tests — see `tests/motor_plant` and `tests/closed_loop.rs`
 - [ ] `MotorRunner` lifecycle state machine: `Idle / Align / Run / Fault`
 - [ ] Separate `Command`, `Measurements` and `Telemetry` types
 - [ ] Fault detection and protection baseline: overcurrent, over/under-voltage, over-temperature, stall, sensor loss, timeout, NaN/Inf guards
@@ -131,7 +131,21 @@ Spinphony is still far from a production-grade FOC stack. Compared with mature m
 - [ ] Unified torque / current / velocity / position limiting
 - [ ] Bus-voltage measurement and compensation
 
-Recommended order: simulator → `Measurements` / `Command` + state machine → fault protection → dual-axis current control.
+Next recommended order: `Measurements` / `Command` + state machine → fault protection → dual-axis current control.
+
+### P0+ — Simulation fidelity follow-ups (optional)
+
+The current baseline is sufficient for control-logic regression (coordinate sign, loop polarity and closed-loop convergence). Deepen it when more hardware-level fidelity is needed:
+
+- [ ] Controller / plant parameter mismatch tests (e.g. ±30% Rs / Ls / flux)
+- [ ] Sensor non-idealities: encoder/Hall quantization, noise and latency; current sensor offset / gain / drift; ADC quantization
+- [ ] Bus-voltage ripple, modulator saturation and dead-time / overmodulation effects
+- [ ] Richer load models: Coulomb friction, fan/pump load, spring-damper, backlash and gearbox
+- [ ] Saliency (`Ld != Lq`), magnetic saturation, torque ripple, cogging and back-EMF harmonics
+- [ ] Thermal model and temperature-dependent Rs / flux
+- [ ] BLDC six-step commutation model (120° conduction and floating phase)
+- [ ] Higher-order / variable-step solver or exact discretization with convergence checks
+- [ ] Waveform logging, plotting, FFT / torque-ripple analysis and parameter sweeps
 
 ### P1 — Core control capability
 
