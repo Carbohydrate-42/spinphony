@@ -118,58 +118,56 @@ In short: you own the hardware; Spinphony turns measurements into voltage comman
 
 ## TODO List
 
-Spinphony is still far from a production-grade FOC stack. Compared with mature motor-control libraries, the following features and engineering tasks are not implemented yet:
+Spinphony is still far from a production-grade FOC stack. Compared with mature motor-control libraries, the following features and engineering tasks are not implemented yet. Items are ranked by dependency, safety and verifiability.
 
-### Control algorithms
-
-- [ ] True dual-axis `id` / `iq` current control (currently only a scalar q-axis/current loop with `ud = 0`)
-- [ ] Field-weakening control and voltage-limit strategies
-- [ ] MTPA (maximum torque per ampere)
-- [ ] Model predictive control (MPC)
-- [ ] Feed-forward decoupling / cross-coupling compensation
-- [ ] Dead-time compensation and overmodulation
-- [ ] Trajectory generation: velocity ramps, trapezoidal / S-curve profiles
-- [ ] Multi-turn position handling, soft limits and homing
-- [ ] Braking, regeneration and safe freewheel/coast strategies
-- [ ] Unified torque / current / velocity / position limiting
-- [ ] Runtime tuning and parameter adaptation
-
-### Sensorless and observers
-
-- [ ] Luenberger observer / flux observer
-- [ ] Extended Kalman filter (EKF) or UKF
-- [ ] High-frequency injection (HFI) for low-speed / zero-speed sensorless control
-- [ ] MRAS / nonlinear flux-linkage observers
-- [ ] Initial position detection (IPD) and sensorless startup without V/F
-- [ ] Observer delay / angle compensation and parameter-mismatch robustness
-- [ ] Observer and estimator verification across speed ranges
-
-### Modulation and signal processing
-
-- [ ] Current reconstruction (single / double shunt) and phase-current offset calibration
-- [ ] ADC / PWM synchronization hooks and sampling timing abstractions
-- [ ] Bus-voltage measurement and compensation
-- [ ] Additional filters: notch, moving average, biquad, rate limiter
-- [ ] Fixed-point math support based on [`fixed`](https://gitlab.com/tspiteri/fixed)
-- [ ] Overmodulation / six-step / trapezoidal commutation support
-
-### Motor runner and lifecycle
-
-- [ ] Full `Idle / Align / Run / Fault` state machine
-- [ ] Separate `Command`, `Measurements` and `Telemetry` types
-- [ ] Safe mode-transition policy (bumpless transfer, stop/reset/start sequencing)
-- [ ] Fault detection and protection: overcurrent, over/under-voltage, over-temperature, stall, sensor loss, timeout, NaN/Inf guards
-- [ ] Unified motor / board parameter model (Rs, Ls, flux, rated limits, temperature)
-- [ ] Calibration and commissioning workflows, including encoder zero-offset auto-calibration and phase-order detection
-- [ ] Closed-loop autotuning (current / velocity / position loop tuning)
-- [ ] Multi-motor scheduling and shared bus handling
-
-### Validation and ecosystem
+### P0 — Foundation (do first)
 
 - [ ] Motor plant simulator and closed-loop regression tests
+- [ ] `MotorRunner` lifecycle state machine: `Idle / Align / Run / Fault`
+- [ ] Separate `Command`, `Measurements` and `Telemetry` types
+- [ ] Fault detection and protection baseline: overcurrent, over/under-voltage, over-temperature, stall, sensor loss, timeout, NaN/Inf guards
+- [ ] Safe mode-transition policy (bumpless transfer, stop/reset/start sequencing)
+- [ ] True dual-axis `id` / `iq` current control (currently only a scalar q-axis/current loop with `ud = 0`)
+- [ ] Unified torque / current / velocity / position limiting
+- [ ] Bus-voltage measurement and compensation
+
+Recommended order: simulator → `Measurements` / `Command` + state machine → fault protection → dual-axis current control.
+
+### P1 — Core control capability
+
+- [ ] Calibration and commissioning: encoder zero-offset auto-calibration, current offset / phase-order detection, Rs / Ls / flux identification
+- [ ] Unified motor / board parameter model (Rs, Ls, flux, rated limits, temperature)
+- [ ] Field-weakening control and voltage-limit strategies
+- [ ] MTPA (maximum torque per ampere)
+- [ ] Trajectory generation: velocity ramps, trapezoidal / S-curve profiles
+- [ ] Multi-turn position handling, soft limits and homing
+- [ ] Observer upgrade: Luenberger observer / flux observer, observer delay / angle compensation, parameter-mismatch robustness
+- [ ] Initial position detection (IPD) and sensorless startup without V/F
+- [ ] Observer and estimator verification across speed ranges
+- [ ] Current reconstruction (single / double shunt) and phase-current offset calibration
+- [ ] ADC / PWM synchronization hooks and sampling timing abstractions
+- [ ] Additional filters: notch, moving average, biquad, rate limiter
+- [ ] Benchmarks, code-size checks and CI for `no_std` / feature combinations
+
+### P2 — High performance and advanced algorithms
+
+- [ ] High-frequency injection (HFI) for low-speed / zero-speed sensorless control
+- [ ] Extended Kalman filter (EKF) or UKF
+- [ ] MRAS / nonlinear flux-linkage observers
+- [ ] Feed-forward decoupling / cross-coupling compensation
+- [ ] Dead-time compensation
+- [ ] Overmodulation / six-step / trapezoidal commutation support
+- [ ] Braking, regeneration and safe freewheel/coast strategies
+- [ ] Closed-loop autotuning (current / velocity / position loop tuning)
+- [ ] Runtime tuning and parameter adaptation
+- [ ] Model predictive control (MPC)
+- [ ] Multi-motor scheduling and shared bus handling
+- [ ] Fixed-point math support based on [`fixed`](https://gitlab.com/tspiteri/fixed)
+
+### P3 — Ecosystem and tooling
+
 - [ ] More MCU examples (STM32 / ESP32 / RP2040 / etc.) and an embedded Linux `std` example
 - [ ] `embedded-hal`-style adapter examples and reusable sensor/current-sampling traits
-- [ ] Benchmarks, code-size checks and CI for `no_std` / feature combinations
 - [ ] Wiring, tuning and porting documentation
 - [ ] Optional telemetry / communication hooks (CAN, UART, etc.; hardware protocols stay in the application layer)
 
