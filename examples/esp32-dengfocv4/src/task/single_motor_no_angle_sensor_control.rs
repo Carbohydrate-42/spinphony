@@ -2,11 +2,11 @@ use crate::driver::angle_encoder_as5600::AngleEncoderAs5600;
 use crate::driver::bldc_motor_2208::BldcMotor2208;
 use crate::driver::two_shunt_current_sensor_ina240a2::TwoShuntCurrentSensorIna240a2;
 use spinphony::motor_runner::{
-	MotorRunner, MotorRunnerInput, MotorRunnerModeParam, MotorRunnerParam,
+	Command, Measurements, MotorRunner, MotorRunnerModeParam, MotorRunnerParam,
 	SensorlessVelocityModeParam,
 };
 use spinphony::control::pid_controller::PIDControllerParam;
-use spinphony::control::pos_vel_curr_cascade_controller::{PosVelCurrCascadeControllerInput, PosVelCurrCascadeControllerParam};
+use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerParam;
 use spinphony::control::voltage_frequency_launcher::VoltageFrequencyLauncherParam;
 use spinphony::core::system::System;
 use spinphony::filter::low_pass_1_pole::LowPass1PoleParam;
@@ -50,6 +50,7 @@ pub async fn motor_0_no_angle_sensor_control(
 			pole_pairs: bldc_motor.pole_pairs,
 			voltage_power_supply: bldc_motor.voltage_power_supply,
 			zero_position_angle: 0.0,
+			align_voltage: 0.0,
 			mode: MotorRunnerModeParam::SensorlessVelocity(SensorlessVelocityModeParam {
 				cascade_controller_param: PosVelCurrCascadeControllerParam {
 					position_loop_pid_param: PIDControllerParam {
@@ -119,6 +120,7 @@ pub async fn motor_0_no_angle_sensor_control(
 	);
 
 	// part 6. closed loop
+	let _ = motor_controller.start();
 	let mut last = Instant::now().as_micros();
 
 	let mut electrical_angle_smo_prev: f32 = 0.0;
@@ -158,17 +160,16 @@ pub async fn motor_0_no_angle_sensor_control(
 		electrical_angle_smo_prev = electrical_angle_smo;
 
 		// foc controller
-		motor_controller.set_input(MotorRunnerInput {
-			position_velocity_current_cascade_controller_input:
-			PosVelCurrCascadeControllerInput::for_sensorless_velocity(
-				TARGET_VEL_RAD_S,
-				Angle::wrap_to_pi(electrical_angle_smo / (bldc_motor.pole_pairs as f32)),
-				vel_meas_smo,
-				current_meas,
-			)
+		motor_controller.set_command(Command::for_velocity(TARGET_VEL_RAD_S));
+		motor_controller.set_measurements(Measurements {
+			position_meas: Angle::wrap_to_pi(
+				electrical_angle_smo / (bldc_motor.pole_pairs as f32),
+			),
+			velocity_meas: vel_meas_smo,
+			current_meas,
 		});
 
-		motor_controller.update(dt);
+		motor_controller.step(dt);
 		let (
 			ua_with_vbus_bias,
 			ub_with_vbus_bias,

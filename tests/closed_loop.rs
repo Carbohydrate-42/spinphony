@@ -2,7 +2,7 @@
 //!
 //! 每个控制周期 `DT = 100 µs` 执行：
 //! 1. 从 `PmsmPlant` 取机械角、机械角速度、q 轴电流作为反馈；
-//! 2. 喂给 `MotorRunner` 并调用 `update(DT)`；
+//! 2. 通过 `Command` / `Measurements` 喂给 `MotorRunner` 并调用 `step(DT)`；
 //! 3. 检查调制输出的三相电压有限且位于 `[0, vbus]`；
 //! 4. 将三相电压送入 `PmsmPlant` 推进对象模型。
 //!
@@ -16,12 +16,11 @@ use motor_plant::pmsm_plant::{PmsmPlant, PmsmPlantParam};
 use motor_plant::SimPlant;
 use spinphony::control::pid_controller::PIDControllerParam;
 use spinphony::control::pos_vel_curr_cascade_controller::{
-	LoopDividers, PosVelCurrCascadeControllerInput, PosVelCurrCascadeControllerParam,
+	LoopDividers, PosVelCurrCascadeControllerParam,
 };
-use spinphony::core::system::System;
 use spinphony::math::angle::Angle;
 use spinphony::motor_runner::{
-	MotorRunner, MotorRunnerInput, MotorRunnerModeParam, MotorRunnerParam,
+	Command, Measurements, MotorRunner, MotorRunnerModeParam, MotorRunnerParam,
 };
 
 /// 母线电压 /V，与 `MotorRunnerParam::voltage_power_supply` 一致。
@@ -78,65 +77,37 @@ fn cascade_param() -> PosVelCurrCascadeControllerParam {
 	}
 }
 
-/// 按当前模式创建 `MotorRunner`，并设置与 plant 一致的极对数和母线电压。
+/// 按当前模式创建 `MotorRunner`，并直接进入 Run 状态。
 fn new_runner(mode: MotorRunnerModeParam) -> MotorRunner {
-	MotorRunner::new(MotorRunnerParam {
+	let mut runner = MotorRunner::new(MotorRunnerParam {
 		pole_pairs: POLE_PAIRS,
 		voltage_power_supply: VBUS,
 		zero_position_angle: 0.0,
+		align_voltage: 0.0,
 		mode,
-	})
+	});
+	assert!(runner.start().is_ok());
+	runner
 }
 
-/// 执行一个完整控制周期：更新控制器 → 校验调制电压 → 推进 plant。
+/// 执行一个完整控制周期：设置命令与反馈 → 控制器 step → 校验电压 → 推进 plant。
 ///
 /// 电压检查模拟实际 PWM 占空比的合法范围 `[0, vbus]`，
 /// 同时保证控制环路没有输出 NaN/Inf。
-fn step_controller<P: SimPlant>(
-	runner: &mut MotorRunner,
-	plant: &mut P,
-	input: PosVelCurrCascadeControllerInput,
-) {
-	runner.set_input(MotorRunnerInput {
-		position_velocity_current_cascade_controller_input: input,
+fn step_controller<P: SimPlant>(runner: &mut MotorRunner, plant: &mut P, command: Command) {
+	runner.set_command(command);
+	runner.set_measurements(Measurements {
+		position_meas: plant.position(),
+		velocity_meas: plant.velocity(),
+		current_meas: plant.iq(),
 	});
-	runner.update(DT);
+	runner.step(DT);
 	let (ua, ub, uc) = runner.output();
 	for v in [ua, ub, uc] {
 		assert!(v.is_finite());
 		assert!((0.0..=VBUS).contains(&v), "phase voltage {v} out of range");
 	}
 	plant.step(DT, ua, ub, uc);
-}
-
-/// 生成电流环反馈输入，包含 Park 变换所需的机械角。
-fn current_input<P: SimPlant>(current_ref: f32, plant: &P) -> PosVelCurrCascadeControllerInput {
-	let mut input = PosVelCurrCascadeControllerInput::for_current(current_ref, plant.iq());
-	input.position_meas = plant.position();
-	input
-}
-
-/// 生成速度环反馈输入：机械角、机械角速度、q 轴电流。
-fn velocity_input<P: SimPlant>(
-	velocity_ref: f32,
-	plant: &P,
-) -> PosVelCurrCascadeControllerInput {
-	PosVelCurrCascadeControllerInput::for_velocity(
-		velocity_ref,
-		plant.position(),
-		plant.velocity(),
-		plant.iq(),
-	)
-}
-
-/// 生成位置环反馈输入：目标机械角、机械角、机械角速度、q 轴电流。
-fn position_input<P: SimPlant>(target: f32, plant: &P) -> PosVelCurrCascadeControllerInput {
-	PosVelCurrCascadeControllerInput::for_position(
-		target,
-		plant.position(),
-		plant.velocity(),
-		plant.iq(),
-	)
 }
 
 /// 检查三相电流是否均为有限值。
@@ -161,11 +132,8 @@ fn open_loop_velocity_spins_plant() {
 	let voltage_ref = 2.0;
 
 	for _ in 0..5000 {
-		let input = PosVelCurrCascadeControllerInput::for_open_loop_velocity(
-			voltage_ref,
-			velocity_ref,
-		);
-		step_controller(&mut runner, &mut plant, input);
+		let command = Command::for_open_loop_velocity(voltage_ref, velocity_ref);
+		step_controller(&mut runner, &mut plant, command);
 	}
 
 	assert!(
@@ -188,8 +156,7 @@ fn current_loop_tracks_iq_step() {
 	let iq_ref = 0.5;
 
 	for _ in 0..2000 {
-		let input = current_input(iq_ref, &plant);
-		step_controller(&mut runner, &mut plant, input);
+		step_controller(&mut runner, &mut plant, Command::for_current(iq_ref));
 	}
 
 	let iq = plant.iq();
@@ -209,8 +176,7 @@ fn velocity_loop_tracks_reference() {
 	let velocity_ref = 30.0;
 
 	for _ in 0..5000 {
-		let input = velocity_input(velocity_ref, &plant);
-		step_controller(&mut runner, &mut plant, input);
+		step_controller(&mut runner, &mut plant, Command::for_velocity(velocity_ref));
 	}
 
 	let velocity = plant.velocity();
@@ -231,8 +197,7 @@ fn position_loop_tracks_target() {
 	let target = 1.0;
 
 	for _ in 0..8000 {
-		let input = position_input(target, &plant);
-		step_controller(&mut runner, &mut plant, input);
+		step_controller(&mut runner, &mut plant, Command::for_position(target));
 	}
 
 	let error = Angle::wrap_to_pi(plant.position() - target).abs();
@@ -254,8 +219,7 @@ fn velocity_loop_rejects_load_torque() {
 	let velocity_ref = 20.0;
 
 	for _ in 0..8000 {
-		let input = velocity_input(velocity_ref, &plant);
-		step_controller(&mut runner, &mut plant, input);
+		step_controller(&mut runner, &mut plant, Command::for_velocity(velocity_ref));
 	}
 
 	let velocity = plant.velocity();
@@ -278,11 +242,8 @@ fn bldc_open_loop_velocity_spins_plant() {
 	let voltage_ref = 2.0;
 
 	for _ in 0..5000 {
-		let input = PosVelCurrCascadeControllerInput::for_open_loop_velocity(
-			voltage_ref,
-			velocity_ref,
-		);
-		step_controller(&mut runner, &mut plant, input);
+		let command = Command::for_open_loop_velocity(voltage_ref, velocity_ref);
+		step_controller(&mut runner, &mut plant, command);
 	}
 
 	assert!(
@@ -302,8 +263,7 @@ fn bldc_current_loop_tracks_iq_step() {
 	let iq_ref = 0.5;
 
 	for _ in 0..2000 {
-		let input = current_input(iq_ref, &plant);
-		step_controller(&mut runner, &mut plant, input);
+		step_controller(&mut runner, &mut plant, Command::for_current(iq_ref));
 	}
 
 	let iq = plant.iq();
@@ -323,8 +283,7 @@ fn bldc_velocity_loop_tracks_reference() {
 	let velocity_ref = 30.0;
 
 	for _ in 0..8000 {
-		let input = velocity_input(velocity_ref, &plant);
-		step_controller(&mut runner, &mut plant, input);
+		step_controller(&mut runner, &mut plant, Command::for_velocity(velocity_ref));
 	}
 
 	let velocity = plant.velocity();

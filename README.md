@@ -37,7 +37,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 | `math` | `CoordinateTransform` (Clarke / Park transforms), `Angle` wrapping helpers |
 | `modulation` | `Modulator` — SPWM / SVPWM, voltage limiting, DC-bus bias |
 | `control` | `PosVelCurrCascadeController`, `PIDController`, `OpenLoopVelocity`, `SensorlessVelocity`, `VoltageFrequencyLauncher` |
-| `motor_runner` | Top-level `MotorRunner`: global params, per-mode config (`MotorRunnerModeParam`), mode dispatch, reset/stop lifecycle, modulation output |
+| `motor_runner` | Top-level `MotorRunner`: lifecycle state machine (`Idle / Align / Run / Fault`), `Command` / `Measurements` / `Telemetry`, per-mode dispatch, modulation output |
 | `observer` | `AngleObserver` (SMO + PLL), `SlidingModeBackEmfObserver`, `PhaseLockLoopAngleObserver`, `AngularVelocityCalculator` |
 | `filter` | `LowPass1Pole` |
 | `core` | `ResetableSystem` trait (alias `System`), `FrequencyDivider`, `ExecutionLimiter` |
@@ -48,13 +48,10 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 ## Quick Start
 
 ```rust
-use spinphony::core::system::System;
 use spinphony::motor_runner::{
-    MotorRunner, MotorRunnerInput, MotorRunnerModeParam, MotorRunnerParam,
+    Command, Measurements, MotorRunner, MotorRunnerModeParam, MotorRunnerParam,
 };
-use spinphony::control::pos_vel_curr_cascade_controller::{
-    PosVelCurrCascadeControllerParam, PosVelCurrCascadeControllerInput,
-};
+use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerParam;
 use spinphony::control::pid_controller::PIDControllerParam;
 
 // 1. Configure global params and the current mode
@@ -62,6 +59,7 @@ let param = MotorRunnerParam {
     pole_pairs: 7,
     voltage_power_supply: 24.0, // Vbus
     zero_position_angle: 0.0,
+    align_voltage: 2.4,
     mode: MotorRunnerModeParam::Velocity(PosVelCurrCascadeControllerParam {
         current_loop_pid_param: PIDControllerParam { /* kp, ki, kd, limits .. */ ..Default::default() },
         velocity_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
@@ -73,25 +71,27 @@ let param = MotorRunnerParam {
 // Open loop only needs `mode: MotorRunnerModeParam::OpenLoopVelocity` —
 // no PID, V/F or sensorless parameters are required.
 let mut motor = MotorRunner::new(param);
+// Lifecycle: Idle -> Align / Run -> Fault; start() enters Run
+let _ = motor.start();
 
 // 2. In your control loop (e.g. a PWM-period interrupt):
 loop {
-    motor.set_input(MotorRunnerInput {
-        position_velocity_current_cascade_controller_input:
-            PosVelCurrCascadeControllerInput {
-                velocity_ref: 10.0,                 // rad/s
-                position_meas: read_encoder(),      // rad
-                velocity_meas: estimate_velocity(), // rad/s
-                current_meas: read_phase_current(), // A
-                ..Default::default()
-            },
+    motor.set_command(Command::for_velocity(10.0)); // rad/s
+    motor.set_measurements(Measurements {
+        position_meas: read_encoder(),      // rad
+        velocity_meas: estimate_velocity(), // rad/s
+        current_meas: read_phase_current(), // A
     });
 
-    motor.update(dt);
+    motor.step(dt);
 
     // 3. (ua, ub, uc) already include the Vbus bias — map them to PWM duty cycles
     let (ua, ub, uc) = motor.output();
     set_pwm_duty(ua, ub, uc);
+
+    // Telemetry snapshot: lifecycle, mode, fault and voltage outputs
+    let telemetry = motor.telemetry();
+    let _ = telemetry;
 }
 ```
 
@@ -104,6 +104,36 @@ loop {
 | `Current` | Current (torque) loop only |
 | `OpenLoopVelocity` | Open-loop velocity control (no feedback) |
 | `SensorlessVelocity` | V/F launch → SMO + PLL closed loop, with smooth transition |
+
+## Motor Lifecycle
+
+```mermaid
+stateDiagram-v2
+    state "Fault(MotorFault)" as Fault
+
+    [*] --> Idle : new()
+
+    Idle --> Align : align()
+    Idle --> Run : start()
+
+    Align --> Run : start()
+    Align --> Idle : stop()
+
+    Run --> Idle : stop()
+
+    Idle --> Fault : report_fault(fault)
+    Align --> Fault : report_fault(fault)
+    Run --> Fault : report_fault(fault)
+
+    Fault --> Idle : clear_fault()
+```
+
+- `Idle` — control update disabled; outputs the zero voltage vector (`vbus / 2` on all phases).
+- `Align` — outputs the fixed d-axis voltage `align_voltage`; use `set_zero_position_angle()` while the rotor is aligned.
+- `Run` — executes the active control mode using `Command` and `Measurements`.
+- `Fault(MotorFault)` — the fault reason is carried by the enum variant; outputs the zero voltage vector and rejects `start()` / `align()` with `MotorTransitionError::FaultActive` until `clear_fault()`.
+- `stop()` moves non-Fault states back to `Idle`; from `Fault` it only keeps the safe output and does not clear the fault.
+- `align()`, `start()` and `clear_fault()` return `Result<(), MotorTransitionError>`; illegal transitions return `Err(MotorTransitionError::InvalidState)`.
 
 ## What This Library Does NOT Do
 
@@ -123,15 +153,15 @@ Spinphony is still far from a production-grade FOC stack. Compared with mature m
 ### P0 — Foundation (do first)
 
 - [x] Basic motor plant simulator (SPMSM + BLDC) and closed-loop regression tests — see `tests/motor_plant` and `tests/closed_loop.rs`
-- [ ] `MotorRunner` lifecycle state machine: `Idle / Align / Run / Fault`
-- [ ] Separate `Command`, `Measurements` and `Telemetry` types
+- [x] `MotorRunner` lifecycle state machine: `Idle / Align / Run / Fault` — basic transitions implemented
+- [x] Separate `Command`, `Measurements` and `Telemetry` types
 - [ ] Fault detection and protection baseline: overcurrent, over/under-voltage, over-temperature, stall, sensor loss, timeout, NaN/Inf guards
 - [ ] Safe mode-transition policy (bumpless transfer, stop/reset/start sequencing)
 - [ ] True dual-axis `id` / `iq` current control (currently only a scalar q-axis/current loop with `ud = 0`)
 - [ ] Unified torque / current / velocity / position limiting
 - [ ] Bus-voltage measurement and compensation
 
-Next recommended order: `Measurements` / `Command` + state machine → fault protection → dual-axis current control.
+Next recommended order: fault protection baseline + safe mode-transition policy → dual-axis current control.
 
 ### P0+ — Simulation fidelity follow-ups (optional)
 

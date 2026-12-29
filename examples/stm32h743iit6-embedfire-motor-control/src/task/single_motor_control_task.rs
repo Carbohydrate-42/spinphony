@@ -2,9 +2,11 @@ use crate::driver::hall_sensor::HallSensor;
 use crate::driver::optical_electricity_encoder_v2::EncoderSensor;
 use crate::driver::pmsm_motor_42jsf840as10008::PmsmMotor42JSF840AS10008;
 use crate::driver::triple_shunt_current_sensor_amc1200sdubr::TripleShuntCurrentSensorAmc1200sdubr;
-use spinphony::motor_runner::{MotorRunner, MotorRunnerInput, MotorRunnerModeParam, MotorRunnerParam};
+use spinphony::motor_runner::{
+	Command, Measurements, MotorRunner, MotorRunnerModeParam, MotorRunnerParam,
+};
 use spinphony::control::pid_controller::PIDControllerParam;
-use spinphony::control::pos_vel_curr_cascade_controller::{PosVelCurrCascadeControllerInput, PosVelCurrCascadeControllerParam};
+use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerParam;
 use spinphony::core::system::System;
 use spinphony::core::frequency_divider::FrequencyDivider;
 use spinphony::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
@@ -87,6 +89,7 @@ pub async fn single_motor_control_task(
 			pole_pairs: pmsm_motor.pole_pairs,
 			voltage_power_supply: pmsm_motor.voltage_power_supply,
 			zero_position_angle: 0.0,
+			align_voltage: 0.0,
 			mode: MotorRunnerModeParam::OpenLoopVelocity,
 		}
 	);
@@ -94,6 +97,7 @@ pub async fn single_motor_control_task(
 
 	// part 3. turn pmsm around open-loop to make encoder align
 	info!("starting open loop velocity progress");
+	let _ = motor_controller.start();
 
 	let mut last = Instant::now();
 
@@ -106,14 +110,12 @@ pub async fn single_motor_control_task(
 			dt = 1e-3
 		}
 
-		motor_controller.set_input(MotorRunnerInput {
-			position_velocity_current_cascade_controller_input: PosVelCurrCascadeControllerInput::for_open_loop_velocity(
-				// NOTICE : turn the motor around like a gentleman, don't be rude, if not PMSM may work unexpectedly
-				pmsm_motor.voltage_power_supply * 0.05,
-				2.0 * (2.0 * PI),
-			)
-		});
-		motor_controller.update(dt);
+		motor_controller.set_command(Command::for_open_loop_velocity(
+			// NOTICE : turn the motor around like a gentleman, don't be rude, if not PMSM may work unexpectedly
+			pmsm_motor.voltage_power_supply * 0.05,
+			2.0 * (2.0 * PI),
+		));
+		motor_controller.step(dt);
 		let (
 			ua_with_vbus_bias,
 			ub_with_vbus_bias,
@@ -216,36 +218,16 @@ pub async fn single_motor_control_task(
 		);
 		let current_meas = iq_meas;
 
-		motor_controller.set_input(MotorRunnerInput {
-			position_velocity_current_cascade_controller_input:
+		motor_controller.set_command(Command::for_position(
+			(pmsm_motor.dir as f32) * TARGET_ANGLE_RAD,
+		));
+		motor_controller.set_measurements(Measurements {
+			position_meas,
+			velocity_meas,
+			current_meas,
+		});
 
-			// PosVelCurrCascadeControllerInput::for_open_loop_velocity(
-			// 	torque_ref,
-			// 	TARGET_VEL_RAD_S,
-			// )
-
-			PosVelCurrCascadeControllerInput::for_position(
-				(pmsm_motor.dir as f32) * TARGET_ANGLE_RAD,
-				position_meas,
-				velocity_meas,
-				current_meas,
-			)
-
-			// PosVelCurrCascadeControllerInput::for_velocity(
-			// 	TARGET_VEL_RAD_S,
-			// 	position_meas,
-			// 	velocity_meas,
-			// 	current_meas,
-			// )
-
-			// PosVelCurrCascadeControllerInput::for_current(
-			// 	TARGET_CURRENT_A,
-			// 	current_meas,
-			// )
-		}
-		);
-
-		motor_controller.update(dt);
+		motor_controller.step(dt);
 		let (
 			ua_with_vbus_bias,
 			ub_with_vbus_bias,

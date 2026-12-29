@@ -1,8 +1,9 @@
 use crate::driver::angle_encoder_as5600::AngleEncoderAs5600;
 use crate::driver::bldc_motor_2208::BldcMotor2208;
 use crate::driver::two_shunt_current_sensor_ina240a2::TwoShuntCurrentSensorIna240a2;
-use spinphony::motor_runner::{MotorRunner, MotorRunnerInput, MotorRunnerModeParam, MotorRunnerParam};
-use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerInput;
+use spinphony::motor_runner::{
+	Command, Measurements, MotorRunner, MotorRunnerModeParam, MotorRunnerParam,
+};
 use spinphony::core::system::System;
 use spinphony::core::frequency_divider::FrequencyDivider;
 use spinphony::filter::low_pass_1_pole::LowPass1PoleParam;
@@ -40,6 +41,7 @@ pub async fn motor_0_control_task(
 			pole_pairs: bldc_motor.pole_pairs,
 			voltage_power_supply: bldc_motor.voltage_power_supply,
 			zero_position_angle: 0.0,
+			align_voltage: 0.0,
 			mode: MotorRunnerModeParam::OpenLoopVelocity,
 		}
 	);
@@ -78,6 +80,8 @@ pub async fn motor_0_control_task(
 	let mut log_print_div = FrequencyDivider::new(2500);
 	let mut last = Instant::now().as_micros();
 
+	let _ = foc_controller.start();
+
 	loop {
 		let now = Instant::now().as_micros();
 		let dt = (now - last) as f32 * 1e-6;
@@ -106,36 +110,16 @@ pub async fn motor_0_control_task(
 		let current_meas = iq_meas;
 
 		// do update
-		foc_controller.set_input(MotorRunnerInput {
-			position_velocity_current_cascade_controller_input:
-
-			PosVelCurrCascadeControllerInput::for_open_loop_velocity(
-				torque_ref,
-				TARGET_VEL_RAD_S,
-			)
-
-			// PosVelCurrCascadeControllerInput::for_position(
-			// 	(bldc_motor.dir as f32) * TARGET_ANGLE_RAD,
-			// 	position_meas,
-			// 	velocity_meas,
-			// 	current_meas,
-			// )
-
-			// PosVelCurrCascadeControllerInput::for_velocity(
-			// 	TARGET_VEL_RAD_S,
-			// 	position_meas,
-			// 	velocity_meas,
-			// 	current_meas,
-			// )
-
-			// PosVelCurrCascadeControllerInput::for_current(
-			// 	TARGET_CURRENT_A,
-			// 	current_meas,
-			// )
-		}
-		);
-
-		foc_controller.update(dt);
+		foc_controller.set_command(Command::for_open_loop_velocity(
+			torque_ref,
+			TARGET_VEL_RAD_S,
+		));
+		foc_controller.set_measurements(Measurements {
+			position_meas,
+			velocity_meas,
+			current_meas,
+		});
+		foc_controller.step(dt);
 		let (
 			ua_with_vbus_bias,
 			ub_with_vbus_bias,

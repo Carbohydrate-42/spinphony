@@ -1,9 +1,7 @@
 use core::f32::consts::PI;
 
 use spinphony::control::pid_controller::{PIDController, PIDControllerParam};
-use spinphony::control::pos_vel_curr_cascade_controller::{
-	PosVelCurrCascadeControllerInput, PosVelCurrCascadeControllerParam,
-};
+use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerParam;
 use spinphony::control::open_loop_velocity::{
 	OpenLoopVelocity, OpenLoopVelocityInput, OpenLoopVelocityParam,
 };
@@ -20,7 +18,8 @@ use spinphony::math::angle::Angle;
 use spinphony::math::transforms::CoordinateTransform;
 use spinphony::modulation::modulator::Modulator;
 use spinphony::motor_runner::{
-	MotorControlMode, MotorRunner, MotorRunnerInput, MotorRunnerModeParam, MotorRunnerParam,
+	Command, Measurements, MotorControlMode, MotorFault, MotorLifecycle, MotorRunner,
+	MotorRunnerModeParam, MotorRunnerParam, MotorTransitionError,
 };
 
 fn assert_close(actual: f32, expected: f32, eps: f32) {
@@ -246,14 +245,13 @@ fn motor_runner_open_loop_produces_valid_duties() {
 		pole_pairs: 7,
 		voltage_power_supply: vbus,
 		zero_position_angle: 0.0,
+		align_voltage: 0.0,
 		mode: MotorRunnerModeParam::OpenLoopVelocity,
 	});
 
-	mc.set_input(MotorRunnerInput {
-		position_velocity_current_cascade_controller_input:
-			PosVelCurrCascadeControllerInput::for_open_loop_velocity(5.0, 10.0),
-	});
-	mc.update(0.001);
+	mc.set_command(Command::for_open_loop_velocity(5.0, 10.0));
+	assert!(mc.start().is_ok());
+	mc.step(0.001);
 
 	let (ua, ub, uc) = mc.output();
 	for v in [ua, ub, uc] {
@@ -269,6 +267,7 @@ fn motor_runner_switches_mode_with_mode_specific_param() {
 		pole_pairs: 4,
 		voltage_power_supply: vbus,
 		zero_position_angle: 0.0,
+		align_voltage: 0.0,
 		mode: MotorRunnerModeParam::OpenLoopVelocity,
 	});
 	assert_eq!(mc.mode(), MotorControlMode::OpenLoopVelocity);
@@ -278,11 +277,10 @@ fn motor_runner_switches_mode_with_mode_specific_param() {
 	));
 	assert_eq!(mc.mode(), MotorControlMode::Velocity);
 
-	mc.set_input(MotorRunnerInput {
-		position_velocity_current_cascade_controller_input:
-			PosVelCurrCascadeControllerInput::for_velocity(1.0, 0.0, 0.0, 0.0),
-	});
-	mc.update(0.001);
+	mc.set_command(Command::for_velocity(1.0));
+	mc.set_measurements(Measurements::default());
+	assert!(mc.start().is_ok());
+	mc.step(0.001);
 
 	let (ua, ub, uc) = mc.output();
 	for v in [ua, ub, uc] {
@@ -298,15 +296,15 @@ fn motor_runner_sensorless_mode_uses_mode_specific_param() {
 		pole_pairs: 4,
 		voltage_power_supply: vbus,
 		zero_position_angle: 0.0,
+		align_voltage: 0.0,
 		mode: MotorRunnerModeParam::SensorlessVelocity(Default::default()),
 	});
 	assert_eq!(mc.mode(), MotorControlMode::SensorlessVelocity);
 
-	mc.set_input(MotorRunnerInput {
-		position_velocity_current_cascade_controller_input:
-			PosVelCurrCascadeControllerInput::for_sensorless_velocity(1.0, 0.0, 0.0, 0.0),
-	});
-	mc.update(0.001);
+	mc.set_command(Command::for_velocity(1.0));
+	mc.set_measurements(Measurements::default());
+	assert!(mc.start().is_ok());
+	mc.step(0.001);
 
 	let (ua, ub, uc) = mc.output();
 	for v in [ua, ub, uc] {
@@ -376,13 +374,12 @@ fn motor_runner_stop_holds_zero_voltage_until_start() {
 		pole_pairs: 7,
 		voltage_power_supply: vbus,
 		zero_position_angle: 0.0,
+		align_voltage: 0.0,
 		mode: MotorRunnerModeParam::OpenLoopVelocity,
 	});
-	mc.set_input(MotorRunnerInput {
-		position_velocity_current_cascade_controller_input:
-			PosVelCurrCascadeControllerInput::for_open_loop_velocity(5.0, 10.0),
-	});
-	mc.update(0.001);
+	mc.set_command(Command::for_open_loop_velocity(5.0, 10.0));
+	assert!(mc.start().is_ok());
+	mc.step(0.001);
 	assert!(!mc.is_stopped());
 
 	mc.stop();
@@ -392,12 +389,12 @@ fn motor_runner_stop_holds_zero_voltage_until_start() {
 	assert_close(stopped_output.1, vbus * 0.5, 1e-4);
 	assert_close(stopped_output.2, vbus * 0.5, 1e-4);
 
-	mc.update(0.1);
+	mc.step(0.1);
 	assert_eq!(mc.output(), stopped_output);
 
-	mc.start();
+	assert!(mc.start().is_ok());
 	assert!(!mc.is_stopped());
-	mc.update(0.001);
+	mc.step(0.001);
 }
 
 #[test]
@@ -407,17 +404,81 @@ fn motor_runner_reset_clears_state_and_keeps_zero_angle() {
 		pole_pairs: 7,
 		voltage_power_supply: vbus,
 		zero_position_angle: 0.0,
+		align_voltage: 0.0,
 		mode: MotorRunnerModeParam::OpenLoopVelocity,
 	});
 	mc.set_zero_position_angle(0.5);
-	mc.set_input(MotorRunnerInput {
-		position_velocity_current_cascade_controller_input:
-			PosVelCurrCascadeControllerInput::for_open_loop_velocity(5.0, 10.0),
-	});
-	mc.update(0.001);
+	mc.set_command(Command::for_open_loop_velocity(5.0, 10.0));
+	assert!(mc.start().is_ok());
+	mc.step(0.001);
 
 	mc.reset();
 	assert_close(mc.get_zero_position_angle(), 0.5, 1e-6);
-	assert_eq!(mc.output(), (0.0, 0.0, 0.0));
-	assert!(!mc.is_stopped());
+	let safe = (vbus * 0.5, vbus * 0.5, vbus * 0.5);
+	assert_eq!(mc.output(), safe);
+	assert_eq!(mc.lifecycle(), MotorLifecycle::Idle);
+	assert!(mc.is_stopped());
+}
+
+#[test]
+fn motor_runner_lifecycle_align_run_fault_transitions() {
+	let vbus = 24.0;
+	let mut mc = MotorRunner::new(MotorRunnerParam {
+		pole_pairs: 4,
+		voltage_power_supply: vbus,
+		zero_position_angle: 0.0,
+		align_voltage: 2.0,
+		mode: MotorRunnerModeParam::OpenLoopVelocity,
+	});
+
+	assert_eq!(mc.lifecycle(), MotorLifecycle::Idle);
+	assert!(mc.is_stopped());
+	let (ua, ub, uc) = mc.output();
+	assert_close(ua, vbus * 0.5, 1e-4);
+	assert_close(ub, vbus * 0.5, 1e-4);
+	assert_close(uc, vbus * 0.5, 1e-4);
+
+	assert!(mc.align().is_ok());
+	assert_eq!(mc.lifecycle(), MotorLifecycle::Align);
+	mc.step(0.001);
+	assert_eq!(mc.state.park_result, (2.0, 0.0, 0.0));
+	let (ua, ub, uc) = mc.output();
+	for v in [ua, ub, uc] {
+		assert!(v.is_finite());
+		assert!((0.0..=vbus).contains(&v));
+	}
+
+	assert!(mc.start().is_ok());
+	assert_eq!(mc.lifecycle(), MotorLifecycle::Run);
+	assert!(mc.is_running());
+	assert_eq!(mc.align(), Err(MotorTransitionError::InvalidState));
+	mc.set_command(Command::for_open_loop_velocity(2.0, 10.0));
+	mc.step(0.001);
+	let telemetry = mc.telemetry();
+	assert_eq!(telemetry.lifecycle, MotorLifecycle::Run);
+	assert_eq!(telemetry.mode, MotorControlMode::OpenLoopVelocity);
+	assert_eq!(telemetry.fault(), None);
+
+	mc.stop();
+	assert_eq!(mc.lifecycle(), MotorLifecycle::Idle);
+	assert!(mc.is_stopped());
+
+	assert!(mc.start().is_ok());
+	mc.report_fault(MotorFault::OverCurrent);
+	assert_eq!(mc.lifecycle(), MotorLifecycle::Fault(MotorFault::OverCurrent));
+	assert_eq!(mc.fault(), Some(MotorFault::OverCurrent));
+	assert_eq!(
+		mc.start(),
+		Err(MotorTransitionError::FaultActive(MotorFault::OverCurrent))
+	);
+	assert_eq!(mc.lifecycle(), MotorLifecycle::Fault(MotorFault::OverCurrent));
+
+	let fault_output = mc.output();
+	mc.step(0.001);
+	assert_eq!(mc.output(), fault_output);
+
+	assert!(mc.clear_fault().is_ok());
+	assert_eq!(mc.lifecycle(), MotorLifecycle::Idle);
+	assert_eq!(mc.fault(), None);
+	assert_eq!(mc.clear_fault(), Err(MotorTransitionError::InvalidState));
 }

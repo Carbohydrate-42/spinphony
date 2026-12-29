@@ -26,6 +26,7 @@ pub async fn motor_audio_task(
 			pole_pairs: bldc_motor.pole_pairs,
 			voltage_power_supply: bldc_motor.voltage_power_supply,
 			zero_position_angle: 0.0,
+			align_voltage: 0.0,
 			mode: MotorRunnerModeParam::Position(PosVelCurrCascadeControllerParam::default()),
 		}
 	);
