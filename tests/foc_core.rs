@@ -20,7 +20,7 @@ use spinphony::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
 use spinphony::filter::rate_limiter::{RateLimiter, RateLimiterParam};
 use spinphony::math::angle::Angle;
 use spinphony::math::transforms::CoordinateTransform;
-use spinphony::modulation::modulator::Modulator;
+use spinphony::math::modulator::Modulator;
 use spinphony::domain::{
 	Command, Measurements, MotorControlMode, MotorFault, MotorLifecycle, MotorLifecycleControl,
 	MotorRunnerModeParam, MotorRunnerParam, MotorTransitionError, MotorWarning, ProtectionParam,
@@ -71,6 +71,25 @@ fn spwm_applies_vbus_bias_once() {
 	assert_close(ua, 13.0, 1e-4);
 	assert_close(ub, 11.5, 1e-4);
 	assert_close(uc, 11.5, 1e-4);
+}
+
+#[test]
+fn modulator_set_vbus_updates_bias_and_validates() {
+	let mut m = Modulator::new(24.0);
+	let (ua, ub, uc) = m.svpwm_with_vbus_bias(0.0, 0.0, 0.0);
+	assert_close(ua, 12.0, 1e-4);
+	assert_close(ub, 12.0, 1e-4);
+	assert_close(uc, 12.0, 1e-4);
+
+	m.set_vbus(12.0);
+	let (ua, ub, uc) = m.svpwm_with_vbus_bias(0.0, 0.0, 0.0);
+	assert_close(ua, 6.0, 1e-4);
+	assert_close(ub, 6.0, 1e-4);
+	assert_close(uc, 6.0, 1e-4);
+
+	m.set_vbus(0.0);
+	m.set_vbus(f32::NAN);
+	assert_close(m.vbus(), 12.0, 1e-6);
 }
 
 #[test]
@@ -318,6 +337,49 @@ fn sensorless_velocity_enters_closed_loop() {
 		sensorless.update(0.01);
 	}
 	assert_eq!(sensorless.output().state, SensorlessVelocityState::ClosedLoop);
+}
+
+#[test]
+fn motor_runner_uses_measured_bus_voltage() {
+	let mut mc = MotorRunner::new(MotorRunnerParam {
+		pole_pairs: 7,
+		voltage_power_supply: 24.0,
+		zero_position_angle: 0.0,
+		align_voltage: 0.0,
+		protection: Default::default(),
+		voltage_slew_rate: None,
+		mode: MotorRunnerModeParam::OpenLoopVelocity,
+	});
+	assert_close(mc.bus_voltage(), 24.0, 1e-6);
+
+	mc.update(0.001);
+	let (ua, _, _) = mc.output();
+	assert_close(ua, 12.0, 1e-4);
+
+	let mut measurements = nominal_measurements();
+	measurements.bus_voltage_meas = 12.0;
+	mc.set_measurements(measurements);
+	mc.update(0.001);
+	assert_close(mc.bus_voltage(), 12.0, 1e-6);
+	let (ua, ub, uc) = mc.output();
+	assert_close(ua, 6.0, 1e-4);
+	assert_close(ub, 6.0, 1e-4);
+	assert_close(uc, 6.0, 1e-4);
+
+	measurements.bus_voltage_meas = 0.0;
+	mc.set_measurements(measurements);
+	mc.update(0.001);
+	assert_close(mc.bus_voltage(), 12.0, 1e-6);
+	measurements.bus_voltage_meas = 12.0;
+	mc.set_measurements(measurements);
+
+	mc.set_command(Command::for_open_loop_velocity(10.0, 10.0));
+	assert!(mc.start().is_ok());
+	mc.update(0.001);
+	for v in [mc.output().0, mc.output().1, mc.output().2] {
+		assert!(v.is_finite());
+		assert!((0.0..=12.0).contains(&v));
+	}
 }
 
 #[test]

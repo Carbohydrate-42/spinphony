@@ -19,6 +19,13 @@ impl Modulator {
 		self.vbus
 	}
 
+	/// 运行时更新母线电压，用于母线电压测量补偿。非法值（非有限或 `<= 0`）会被忽略。
+	pub fn set_vbus(&mut self, vbus: f32) {
+		if vbus.is_finite() && vbus > 0.0 {
+			self.vbus = vbus;
+		}
+	}
+
 	#[inline]
 	pub fn apply_vbus_bias(&self, ua: f32, ub: f32, uc: f32) -> (f32, f32, f32) {
 		let half = self.vbus * 0.5;

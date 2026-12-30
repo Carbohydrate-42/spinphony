@@ -13,7 +13,7 @@ Spinphony 专为裸机嵌入式目标设计：无堆分配，基于 [`libm`](htt
 ## 特性
 
 - **FOC 核心** —— Clarke / Park 变换及其逆变换、角度环绕工具、dq 电流测量
-- **调制方式** —— SPWM、SVPWM（经典扇区法和 Min-Max 零序注入），带电压限幅和母线电压偏置，输出可直接映射为 PWM 占空比
+- **调制方式** —— SPWM、SVPWM（经典扇区法和 Min-Max 零序注入），带电压限幅、母线电压实时补偿和母线偏置，输出可直接映射为 PWM 占空比
 - **级联控制** —— 位置 → 速度 → `id` / `iq` 双轴电流三环级联，基于带输出限幅和积分抗饱和的 PID 控制器
 - **控制模式** —— 位置 / 速度 / 电流闭环、速度开环，以及无感速度控制（V/F 启动，开环到闭环平滑切换）
 - **保护与告警** —— 过流、过压 / 欠压、过温、堵转、超时与传感器丢失 / 数值检查；非致命 `MotorWarning` 遥测与锁存 `MotorFault` 保护（阈值、去抖、滞回）
@@ -35,8 +35,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 
 | 模块 | 内容 |
 |---|---|
-| `math` | `CoordinateTransform`（Clarke / Park 变换）、`Angle` 角度归一化与机械角转电角度工具 |
-| `modulation` | `Modulator` —— SPWM / SVPWM、电压限幅、母线偏置 |
+| `math` | `CoordinateTransform`（Clarke / Park 变换）、`Angle` 角度归一化与机械角转电角度工具、`Modulator` —— SPWM / SVPWM、电压限幅、母线偏置 |
 | `control` | `PosVelCurrCascadeController`、`PIDController`、`OpenLoopVelocity`、`SensorlessVelocity`、`VoltageFrequencyLauncher`、`VoltageFrequencyLauncherSensorlessVelocity` |
 | `motor_runner` | 核心 `MotorRunner` 运行时：按模式分发、根据生命周期输出和调制 |
 | `domain` | 领域模型：`Command` / `Measurements` / `Telemetry`、`MotorLifecycleControl` / `MotorLifecycle` / `MotorControlMode` / `MotorTransitionError`、`MotorRunnerParam`，以及 `ProtectionMonitor` / `ProtectionParam` / `MotorFault` / `MotorWarningSet` |
@@ -186,9 +185,9 @@ Spinphony 距离工业级 FOC 控制栈还有不少差距。相较于成熟电�
 - [x] 无扰模式切换基线：dq 电压 slew rate 限幅（`voltage_slew_rate` / 压摆率）、停机 / 清障时复位活动控制器状态、从安全输出到目标电压平滑过渡
 - [x] 真正的 `id` / `iq` 双轴电流控制（独立 d/q 电流 PID，输出 `ud` / `uq`）
 - [x] 统一的转矩 / 电流 / 速度 / 位置限幅管理（`TripleLoopOutputLimiter`：q 轴转矩电流限幅、dq 电流矢量限幅、速度限幅与位置误差限幅）
-- [ ] 母线电压测量与补偿（测量输入和保护阈值已支持，调制 / 控制补偿仍待实现）
+- [x] 母线电压测量与补偿（`Measurements::bus_voltage_meas` 每周期更新调制器 `vbus`；无效或 `<= 0` 的测量值会被忽略，保持上一次有效值或标称值）
 
-下一步推荐顺序：母线电压测量与补偿。
+P0 地基项已完成。下一步推荐顺序：P1 统一的电机 / 板级参数模型。
 
 ### P0+ —— 仿真保真度可继续深入部分（可选）
 

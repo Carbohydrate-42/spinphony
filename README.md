@@ -13,7 +13,7 @@ Spinphony is designed for bare-metal embedded targets: no heap allocation, `f32`
 ## Features
 
 - **FOC core** — Clarke / Park transforms and their inverses, angle wrapping utilities, dq current measurement
-- **Modulation** — SPWM, SVPWM (classic sector method and Min-Max zero-sequence injection), with voltage limiting and DC-bus bias output ready for PWM duty cycles
+- **Modulation** — SPWM, SVPWM (classic sector method and Min-Max zero-sequence injection), with voltage limiting, runtime bus-voltage compensation and DC-bus bias output ready for PWM duty cycles
 - **Cascade control** — position → velocity → dual-axis `id` / `iq` current loops built on PID controllers with output limiting and integral anti-windup
 - **Control modes** — position / velocity / current closed loop, velocity open loop, and sensorless velocity control with V/F launch and a smooth open-loop → closed-loop transition
 - **Protection & warnings** — overcurrent, over/under-voltage, over-temperature, stall, timeout and sensor-loss/numerical checks, with non-fatal `MotorWarning` telemetry and latching `MotorFault` protection (thresholds, debounce and hysteresis)
@@ -35,8 +35,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 
 | Module | Contents |
 |---|---|
-| `math` | `CoordinateTransform` (Clarke / Park transforms), `Angle` wrapping and mechanical-to-electrical angle helpers |
-| `modulation` | `Modulator` — SPWM / SVPWM, voltage limiting, DC-bus bias |
+| `math` | `CoordinateTransform` (Clarke / Park transforms), `Angle` wrapping and mechanical-to-electrical angle helpers, `Modulator` — SPWM / SVPWM, voltage limiting, DC-bus bias |
 | `control` | `PosVelCurrCascadeController`, `PIDController`, `OpenLoopVelocity`, `SensorlessVelocity`, `VoltageFrequencyLauncher`, `VoltageFrequencyLauncherSensorlessVelocity` |
 | `motor_runner` | Core `MotorRunner` runtime: per-mode dispatch, lifecycle-driven output and modulation |
 | `domain` | Domain model types: `Command` / `Measurements` / `Telemetry`, `MotorLifecycleControl` / `MotorLifecycle` / `MotorControlMode` / `MotorTransitionError`, `MotorRunnerParam` and `ProtectionMonitor` / `ProtectionParam` / `MotorFault` / `MotorWarningSet` |
@@ -186,9 +185,9 @@ Spinphony is still far from a production-grade FOC stack. Compared with mature m
 - [x] Bumpless mode-transfer baseline: dq voltage slew-rate limit (`voltage_slew_rate`), active controller state reset on stop/fault-clear, smooth ramp from safe output to target voltage
 - [x] True dual-axis `id` / `iq` current control (separate d/q current PIDs with `ud` / `uq` output)
 - [x] Unified torque / current / velocity / position limiting (`TripleLoopOutputLimiter`: q-axis torque-current limit, dq current vector limit, velocity limit and position-error limit)
-- [ ] Bus-voltage measurement and compensation (measurement input and protection thresholds exist; modulator/control compensation is still TODO)
+- [x] Bus-voltage measurement and compensation (`Measurements::bus_voltage_meas` updates the modulator's `vbus` each cycle; invalid / non-positive measurements are ignored so the last valid / nominal value remains)
 
-Next recommended order: bus-voltage measurement and compensation.
+P0 foundation items are complete. Next recommended order: P1 unified motor / board parameter model.
 
 ### P0+ — Simulation fidelity follow-ups (optional)
 

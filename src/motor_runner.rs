@@ -16,7 +16,7 @@ use crate::domain::{
 	MotorWarningSet, ProtectionMonitor, ProtectionParam, Telemetry,
 };
 use crate::math::angle::Angle;
-use crate::modulation::modulator::Modulator;
+use crate::math::modulator::Modulator;
 
 /// 运行时只保留当前模式需要的控制块，避免未使用模式的参数和内存开销
 enum MotorRunnerMode {
@@ -229,6 +229,21 @@ impl MotorRunner {
 		self.state.triple_phase_voltage_with_vbus_bias
 	}
 
+	/// 当前 modulator 使用的母线电压 /V。
+	///
+	/// 初始为参数中的标称 `voltage_power_supply`；当 `Measurements::bus_voltage_meas`
+	/// 有效（有限且 `> 0`）时更新，无效测量不会覆盖上一次有效值。
+	pub fn bus_voltage(&self) -> f32 {
+		self.modulator.vbus()
+	}
+
+	fn update_bus_voltage(&mut self) {
+		let measured = self.measurements.bus_voltage_meas;
+		if measured.is_finite() && measured > 0.0 {
+			self.modulator.set_vbus(measured);
+		}
+	}
+
 	fn reset_active_mode(&mut self) {
 		match &mut self.runner {
 			MotorRunnerMode::Cascade(controller) => controller.reset(),
@@ -315,6 +330,7 @@ impl MotorRunner {
 	}
 
 	fn set_safe_output(&mut self) {
+		self.update_bus_voltage();
 		self.voltage_slew_limiter_ud.reset();
 		self.voltage_slew_limiter_uq.reset();
 		self.state.park_result = (0.0, 0.0, 0.0);
@@ -363,6 +379,7 @@ impl ResetableSystem for MotorRunner {
 	}
 
 	fn update(&mut self, dt: f32) {
+		self.update_bus_voltage();
 		let lifecycle = self.lifecycle();
 		if !matches!(lifecycle, MotorLifecycle::Idle | MotorLifecycle::Fault(_)) {
 			let protection = self.protection.check(dt, &self.measurements);

@@ -5,7 +5,6 @@ pub mod core;
 pub mod domain;
 pub mod filter;
 pub mod math;
-pub mod modulation;
 pub mod motor_runner;
 pub mod observer;
 
