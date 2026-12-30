@@ -60,7 +60,14 @@ pub async fn single_motor_control_task(
 
 	// part 2. motor control init
 	let cascade_controller_param = PosVelCurrCascadeControllerParam {
-		current_loop_pid_param: PIDControllerParam {
+		current_d_loop_pid_param: PIDControllerParam {
+			kp: 0.4,
+			ki: 30.0,
+			kd: 0.0,
+			output_limit: Some(pmsm_motor.voltage_power_supply),
+			integral_limit: Some(2.0),
+		},
+		current_q_loop_pid_param: PIDControllerParam {
 			kp: 0.4,
 			ki: 30.0,
 			kd: 0.0,
@@ -221,7 +228,6 @@ pub async fn single_motor_control_task(
 			currents.iw,
 			motor_controller.get_theta_by_mech_angle(position_meas),
 		);
-		let current_meas = iq_meas;
 
 		motor_controller.set_command(Command::for_position(
 			(pmsm_motor.dir as f32) * TARGET_ANGLE_RAD,
@@ -229,7 +235,8 @@ pub async fn single_motor_control_task(
 		motor_controller.set_measurements(Measurements {
 			position_meas,
 			velocity_meas,
-			current_meas,
+			current_d_meas: id_meas,
+			current_q_meas: iq_meas,
 			bus_voltage_meas: pmsm_motor.voltage_power_supply,
 			temperature_meas: 0.0,
 		});
@@ -250,12 +257,13 @@ pub async fn single_motor_control_task(
 
 		if log_print_div.tick() {
 			debug!(
-				"dt : {} , ua : {} , ub : {}, uc : {}, ia: {}, ib: {}, ic: {}, pos_meas : {}, current_meas : {}",
+				"dt : {} , ua : {} , ub : {}, uc : {}, ia: {}, ib: {}, ic: {}, pos_meas : {}, id_meas : {}, iq_meas : {}",
 				dt,
 				ua_with_vbus_bias, ub_with_vbus_bias, uc_with_vbus_bias,
 				currents.iu, currents.iv, currents.iw,
 				position_meas,
-				current_meas
+				id_meas,
+				iq_meas
 			);
 		}
 

@@ -309,6 +309,10 @@ impl SimPlant for BldcPlant {
 		BldcPlant::velocity(self)
 	}
 
+	fn id(&self) -> f32 {
+		BldcPlant::id(self)
+	}
+
 	fn iq(&self) -> f32 {
 		BldcPlant::iq(self)
 	}

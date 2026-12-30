@@ -4,6 +4,8 @@
 //! - `MotorFault`：致命故障，会进入 `MotorLifecycle::Fault` 并锁存，需要显式清除；
 //! - `ProtectionMonitor`：根据测量值和控制周期做阈值、去抖、滞回检测。
 
+use libm::sqrtf;
+
 use super::motor::Measurements;
 
 /// 故障原因枚举。
@@ -205,7 +207,10 @@ impl ProtectionMonitor {
 	pub fn check(&mut self, dt: f32, measurements: &Measurements) -> ProtectionOutput {
 		let hysteresis = self.param.warning_hysteresis.clamp(0.0, 0.99);
 
-		let current = measurements.current_meas.abs();
+		let current = sqrtf(
+			measurements.current_d_meas * measurements.current_d_meas
+				+ measurements.current_q_meas * measurements.current_q_meas,
+		);
 		let bus_voltage = measurements.bus_voltage_meas;
 		let temperature = measurements.temperature_meas;
 
@@ -252,7 +257,8 @@ impl ProtectionMonitor {
 	) -> Option<MotorFault> {
 		if !measurements.position_meas.is_finite()
 			|| !measurements.velocity_meas.is_finite()
-			|| !measurements.current_meas.is_finite()
+			|| !measurements.current_d_meas.is_finite()
+			|| !measurements.current_q_meas.is_finite()
 			|| !measurements.bus_voltage_meas.is_finite()
 			|| !measurements.temperature_meas.is_finite()
 		{

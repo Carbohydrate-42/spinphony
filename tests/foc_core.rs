@@ -510,7 +510,7 @@ fn motor_runner_mode_switch_ramps_from_safe_output() {
 
 	mc.stop();
 	let mut cascade_param = PosVelCurrCascadeControllerParam::default();
-	cascade_param.current_loop_pid_param = PIDControllerParam {
+	cascade_param.current_q_loop_pid_param = PIDControllerParam {
 		kp: 1.0,
 		..Default::default()
 	};
@@ -632,7 +632,8 @@ fn nominal_measurements() -> Measurements {
 	Measurements {
 		position_meas: 0.0,
 		velocity_meas: 0.0,
-		current_meas: 0.0,
+		current_d_meas: 0.0,
+		current_q_meas: 0.0,
 		bus_voltage_meas: 24.0,
 		temperature_meas: 25.0,
 	}
@@ -649,19 +650,19 @@ fn motor_runner_warning_and_fault_thresholds() {
 	let mut mc = protected_runner(protection);
 
 	let mut measurements = nominal_measurements();
-	measurements.current_meas = 0.6;
+	measurements.current_q_meas = 0.6;
 	mc.set_measurements(measurements);
 	mc.update(0.001);
 	assert_eq!(mc.lifecycle(), MotorLifecycle::Run);
 	assert!(mc.warnings().contains(MotorWarning::OverCurrent));
 	assert!(mc.telemetry().warnings.contains(MotorWarning::OverCurrent));
 
-	measurements.current_meas = 0.4;
+	measurements.current_q_meas = 0.4;
 	mc.set_measurements(measurements);
 	mc.update(0.001);
 	assert!(!mc.warnings().contains(MotorWarning::OverCurrent));
 
-	measurements.current_meas = 1.2;
+	measurements.current_q_meas = 1.2;
 	mc.set_measurements(measurements);
 	mc.update(0.001);
 	assert_eq!(
@@ -684,7 +685,7 @@ fn motor_runner_protection_debounces_overcurrent() {
 	};
 	let mut mc = protected_runner(protection);
 	let mut measurements = nominal_measurements();
-	measurements.current_meas = 1.5;
+	measurements.current_q_meas = 1.5;
 	mc.set_measurements(measurements);
 
 	mc.update(0.005);
@@ -744,7 +745,7 @@ fn motor_runner_protection_detects_other_faults() {
 		..Default::default()
 	});
 	measurements.temperature_meas = 25.0;
-	measurements.current_meas = 1.0;
+	measurements.current_q_meas = 1.0;
 	measurements.velocity_meas = 0.1;
 	mc.set_measurements(measurements);
 	mc.update(0.005);
@@ -756,7 +757,7 @@ fn motor_runner_protection_detects_other_faults() {
 		max_dt: Some(0.01),
 		..Default::default()
 	});
-	measurements.current_meas = 0.0;
+	measurements.current_q_meas = 0.0;
 	measurements.velocity_meas = 0.0;
 	mc.set_measurements(measurements);
 	mc.update(0.02);

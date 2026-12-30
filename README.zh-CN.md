@@ -14,7 +14,7 @@ Spinphony 专为裸机嵌入式目标设计：无堆分配，基于 [`libm`](htt
 
 - **FOC 核心** —— Clarke / Park 变换及其逆变换、角度环绕工具、dq 电流测量
 - **调制方式** —— SPWM、SVPWM（经典扇区法和 Min-Max 零序注入），带电压限幅和母线电压偏置，输出可直接映射为 PWM 占空比
-- **级联控制** —— 位置 → 速度 → 电流（转矩）三环级联，基于带输出限幅和积分抗饱和的 PID 控制器
+- **级联控制** —— 位置 → 速度 → `id` / `iq` 双轴电流三环级联，基于带输出限幅和积分抗饱和的 PID 控制器
 - **控制模式** —— 位置 / 速度 / 电流闭环、速度开环，以及无感速度控制（V/F 启动，开环到闭环平滑切换）
 - **保护与告警** —— 过流、过压 / 欠压、过温、堵转、超时与传感器丢失 / 数值检查；非致命 `MotorWarning` 遥测与锁存 `MotorFault` 保护（阈值、去抖、滞回）
 - **无感观测器** —— 滑模反电动势观测器（SMO）+ 锁相环角度观测器（PLL），以及角速度计算器
@@ -67,7 +67,8 @@ let param = MotorRunnerParam {
     protection: Default::default(),
     voltage_slew_rate: Some(200.0), // V/s，dq 电压变化率上限（slew rate / 压摆率）
     mode: MotorRunnerModeParam::Velocity(PosVelCurrCascadeControllerParam {
-        current_loop_pid_param: PIDControllerParam { /* kp, ki, kd, 限幅 .. */ ..Default::default() },
+        current_d_loop_pid_param: PIDControllerParam { /* kp, ki, kd, 限幅 .. */ ..Default::default() },
+        current_q_loop_pid_param: PIDControllerParam { /* kp, ki, kd, 限幅 .. */ ..Default::default() },
         velocity_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
         position_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
         loop_dividers: Default::default(),
@@ -86,7 +87,8 @@ loop {
     motor.set_measurements(Measurements {
         position_meas: read_encoder(),      // rad
         velocity_meas: estimate_velocity(), // rad/s
-        current_meas: read_phase_current(), // A
+        current_d_meas: 0.0,               // A (id)
+        current_q_meas: read_phase_current(), // A (iq)
         bus_voltage_meas: 24.0,             // V
         temperature_meas: 25.0,             // °C
     });
@@ -109,9 +111,17 @@ loop {
 |---|---|
 | `Position` | 位置 → 速度 → 电流三环级联，编码器闭环 |
 | `Velocity` | 速度 → 电流双环级联，编码器闭环 |
-| `Current` | 仅电流（转矩）环 |
+| `Current` | `id` / `iq` 双轴电流（转矩）环 |
 | `OpenLoopVelocity` | 速度开环控制（无反馈） |
 | `VoltageFrequencyLauncherSensorlessVelocity` | V/F 启动 → SMO + PLL 无感闭环，平滑切换 |
+
+### d/q 轴说明
+
+- 磁场定向后，d 轴与转子磁链同向。`id` 是定子电流的 d 轴分量，用来建立或削弱定子磁链（弱磁时通常给负 `id_ref`）；它本身不直接产生表贴式 PMSM 的转矩。
+- q 轴是转矩轴。表贴式 SPMSM（`Ld = Lq`）的电磁转矩近似为 `T_e = 1.5 * p * psi_f * iq`；凸极 IPMSM 还会多出一项磁阻转矩 `1.5 * p * (Ld - Lq) * id * iq`。
+- 因此 SPMSM 正常运行时通常令 `id_ref = 0`，主要由 q 轴电流环控制转矩。
+- 仍然保留 d 轴电流闭环的原因：维持 `id = 0` 以抑制交叉耦合和参数误差、输出完整的 `(ud, uq)` 电压矢量，并为后续弱磁控制、MTPA 和交叉耦合前馈解耦留接口。
+- 当前实现仅包含 d/q 两轴独立 PI 电流环，尚未实现交叉耦合前馈解耦、弱磁和 MTPA。
 
 ## 电机生命周期
 
@@ -169,11 +179,11 @@ Spinphony 距离工业级 FOC 控制栈还有不少差距。相较于成熟电�
 - [x] 故障检测与保护基线：过流、过压 / 欠压、过温、堵转、传感器丢失、超时、NaN/Inf 防护、告警与故障分级、去抖与滞回
 - [x] 模式切换安全基线：`set_mode()` 仅允许在 `Idle` 调用，显式 `stop() → set_mode() → start()` 时序，`Result` 转换错误
 - [x] 无扰模式切换基线：dq 电压 slew rate 限幅（`voltage_slew_rate` / 压摆率）、停机 / 清障时复位活动控制器状态、从安全输出到目标电压平滑过渡
-- [ ] 真正的 `id` / `iq` 双轴电流控制（目前只有标量 q 轴/电流环，`ud = 0`）
+- [x] 真正的 `id` / `iq` 双轴电流控制（独立 d/q 电流 PID，输出 `ud` / `uq`）
 - [ ] 统一的转矩 / 电流 / 速度 / 位置限幅管理
 - [ ] 母线电压测量与补偿（测量输入和保护阈值已支持，调制 / 控制补偿仍待实现）
 
-下一步推荐顺序：双轴电流控制。
+下一步推荐顺序：统一的转矩 / 电流 / 速度 / 位置限幅管理。
 
 ### P0+ —— 仿真保真度可继续深入部分（可选）
 

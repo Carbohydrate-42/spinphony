@@ -263,12 +263,14 @@ impl MotorRunner {
 					position_meas: measurements.position_meas,
 					velocity_ref: command.velocity_ref,
 					velocity_meas: measurements.velocity_meas,
-					current_ref: command.current_ref,
-					current_meas: measurements.current_meas,
+					current_d_ref: command.current_d_ref,
+					current_q_ref: command.current_q_ref,
+					current_d_meas: measurements.current_d_meas,
+					current_q_meas: measurements.current_q_meas,
 					torque_ref: command.torque_ref,
 				});
 				controller.update(dt);
-				let uq = controller.output();
+				let output = controller.output();
 
 				let theta = Angle::electrical_angle(
 					measurements.position_meas,
@@ -276,7 +278,7 @@ impl MotorRunner {
 					self.pole_pairs,
 				);
 
-				(0.0, uq, theta)
+				(output.ud, output.uq, theta)
 			}
 			MotorRunnerMode::OpenLoopVelocity(open_loop_velocity) => {
 				open_loop_velocity.set_input(OpenLoopVelocityInput {
@@ -293,7 +295,8 @@ impl MotorRunner {
 					position_meas: measurements.position_meas,
 					velocity_ref: command.velocity_ref,
 					velocity_meas: measurements.velocity_meas,
-					current_meas: measurements.current_meas,
+					current_d_meas: measurements.current_d_meas,
+					current_q_meas: measurements.current_q_meas,
 				});
 				sensorless.update(dt);
 				let output = sensorless.output();

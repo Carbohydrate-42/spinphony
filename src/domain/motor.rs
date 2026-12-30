@@ -19,7 +19,10 @@ pub enum MotorControlMode {
 pub struct Command {
 	pub position_ref: f32,
 	pub velocity_ref: f32,
-	pub current_ref: f32,
+	/// d 轴电流参考 /A（通常为 0，弱磁时为负值）
+	pub current_d_ref: f32,
+	/// q 轴电流参考 /A（转矩电流）
+	pub current_q_ref: f32,
 	/// 开环速度等模式使用的电压参考（当前 `OpenLoopVelocity` 将其作为电压参考）
 	pub torque_ref: f32,
 }
@@ -39,9 +42,19 @@ impl Command {
 		}
 	}
 
-	pub fn for_current(current_ref: f32) -> Self {
+	/// 仅给定 q 轴电流参考（d 轴电流参考为 0）。
+	pub fn for_current(current_q_ref: f32) -> Self {
 		Self {
-			current_ref,
+			current_q_ref,
+			..Self::default()
+		}
+	}
+
+	/// 同时给定 d 轴和 q 轴电流参考。
+	pub fn for_current_dq(current_d_ref: f32, current_q_ref: f32) -> Self {
+		Self {
+			current_d_ref,
+			current_q_ref,
 			..Self::default()
 		}
 	}
@@ -62,8 +75,10 @@ pub struct Measurements {
 	pub position_meas: f32,
 	/// 机械角速度 /(rad/s)
 	pub velocity_meas: f32,
+	/// d 轴电流 /A
+	pub current_d_meas: f32,
 	/// q 轴电流 /A
-	pub current_meas: f32,
+	pub current_q_meas: f32,
 	/// 母线电压 /V
 	pub bus_voltage_meas: f32,
 	/// 温度 /°C

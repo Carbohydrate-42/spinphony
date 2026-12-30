@@ -110,7 +110,6 @@ pub async fn motor_0_control_task(
 			position_meas,
 			bldc_motor.pole_pairs,
 		);
-		let current_meas = iq_meas;
 
 		// do update
 		foc_controller.set_command(Command::for_open_loop_velocity(
@@ -120,7 +119,8 @@ pub async fn motor_0_control_task(
 		foc_controller.set_measurements(Measurements {
 			position_meas,
 			velocity_meas,
-			current_meas,
+			current_d_meas: id_meas,
+			current_q_meas: iq_meas,
 			bus_voltage_meas: bldc_motor.voltage_power_supply,
 			temperature_meas: 0.0,
 		});

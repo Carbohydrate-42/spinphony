@@ -279,6 +279,10 @@ impl SimPlant for PmsmPlant {
 		PmsmPlant::velocity(self)
 	}
 
+	fn id(&self) -> f32 {
+		PmsmPlant::id(self)
+	}
+
 	fn iq(&self) -> f32 {
 		PmsmPlant::iq(self)
 	}

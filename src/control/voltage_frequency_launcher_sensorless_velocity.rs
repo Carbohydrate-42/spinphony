@@ -24,8 +24,10 @@ pub struct VoltageFrequencyLauncherSensorlessVelocityInput {
 	pub velocity_ref: f32,
 	/// 机械角速度反馈 /(rad/s)
 	pub velocity_meas: f32,
+	/// d 轴电流反馈 /A
+	pub current_d_meas: f32,
 	/// q 轴电流反馈 /A
-	pub current_meas: f32,
+	pub current_q_meas: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -81,10 +83,11 @@ impl VoltageFrequencyLauncherSensorlessVelocity {
 				input.velocity_ref,
 				input.position_meas,
 				input.velocity_meas,
-				input.current_meas,
+				input.current_d_meas,
+				input.current_q_meas,
 			));
 		self.cascade.update(dt);
-		let uq_closed_loop = self.cascade.output();
+		let uq_closed_loop = self.cascade.output().uq;
 
 		self.sensorless_velocity.set_input(SensorlessVelocityInput {
 			position_meas: input.position_meas,

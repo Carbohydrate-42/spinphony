@@ -7,6 +7,8 @@ pub trait SimPlant {
 	fn position(&self) -> f32;
 	/// 机械角速度 /(rad/s)
 	fn velocity(&self) -> f32;
+	/// d 轴电流 /A，作为控制器的电流反馈
+	fn id(&self) -> f32;
 	/// q 轴电流 /A，作为控制器的电流反馈
 	fn iq(&self) -> f32;
 	/// 三相电流 (ia, ib, ic) /A

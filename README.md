@@ -14,7 +14,7 @@ Spinphony is designed for bare-metal embedded targets: no heap allocation, `f32`
 
 - **FOC core** — Clarke / Park transforms and their inverses, angle wrapping utilities, dq current measurement
 - **Modulation** — SPWM, SVPWM (classic sector method and Min-Max zero-sequence injection), with voltage limiting and DC-bus bias output ready for PWM duty cycles
-- **Cascade control** — position → velocity → current (torque) loops built on a PID controller with output limiting and integral anti-windup
+- **Cascade control** — position → velocity → dual-axis `id` / `iq` current loops built on PID controllers with output limiting and integral anti-windup
 - **Control modes** — position / velocity / current closed loop, velocity open loop, and sensorless velocity control with V/F launch and a smooth open-loop → closed-loop transition
 - **Protection & warnings** — overcurrent, over/under-voltage, over-temperature, stall, timeout and sensor-loss/numerical checks, with non-fatal `MotorWarning` telemetry and latching `MotorFault` protection (thresholds, debounce and hysteresis)
 - **Sensorless observers** — sliding-mode back-EMF observer + PLL angle observer, plus an angular velocity calculator
@@ -67,7 +67,8 @@ let param = MotorRunnerParam {
     protection: Default::default(),
     voltage_slew_rate: Some(200.0), // V/s，dq 电压变化率上限（slew rate / 压摆率）
     mode: MotorRunnerModeParam::Velocity(PosVelCurrCascadeControllerParam {
-        current_loop_pid_param: PIDControllerParam { /* kp, ki, kd, limits .. */ ..Default::default() },
+        current_d_loop_pid_param: PIDControllerParam { /* kp, ki, kd, limits .. */ ..Default::default() },
+        current_q_loop_pid_param: PIDControllerParam { /* kp, ki, kd, limits .. */ ..Default::default() },
         velocity_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
         position_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
         loop_dividers: Default::default(),
@@ -86,7 +87,8 @@ loop {
     motor.set_measurements(Measurements {
         position_meas: read_encoder(),      // rad
         velocity_meas: estimate_velocity(), // rad/s
-        current_meas: read_phase_current(), // A
+        current_d_meas: 0.0,               // A (id)
+        current_q_meas: read_phase_current(), // A (iq)
         bus_voltage_meas: 24.0,             // V
         temperature_meas: 25.0,             // °C
     });
@@ -109,9 +111,17 @@ loop {
 |---|---|
 | `Position` | Position → velocity → current cascade, closed loop with encoder |
 | `Velocity` | Velocity → current cascade, closed loop with encoder |
-| `Current` | Current (torque) loop only |
+| `Current` | Dual-axis `id` / `iq` current (torque) loop |
 | `OpenLoopVelocity` | Open-loop velocity control (no feedback) |
 | `VoltageFrequencyLauncherSensorlessVelocity` | V/F launch → SMO + PLL closed loop, with smooth transition |
+
+### About d/q Axes
+
+- After field-oriented alignment, the d axis is aligned with the rotor flux. `id` is the d-axis component of stator current and is used to build or weaken stator flux (field weakening usually applies a negative `id_ref`); it does not directly produce torque in a surface-mounted PMSM.
+- The q axis is the torque axis. For SPMSM (`Ld = Lq`) the electromagnetic torque is approximately `T_e = 1.5 * p * psi_f * iq`; for salient IPMSM there is also a reluctance-torque term `1.5 * p * (Ld - Lq) * id * iq`.
+- Therefore SPMSM operation usually keeps `id_ref = 0` and controls torque mainly through the q-axis current loop.
+- The d-axis current loop is still useful: it holds `id = 0` against cross-coupling and parameter errors, produces the full `(ud, uq)` voltage vector, and leaves room for field weakening, MTPA and decoupling feed-forward.
+- The current implementation has independent d/q PI current loops; cross-coupling feed-forward, field weakening and MTPA are not implemented yet.
 
 ## Motor Lifecycle
 
@@ -169,11 +179,11 @@ Spinphony is still far from a production-grade FOC stack. Compared with mature m
 - [x] Fault detection and protection baseline: overcurrent, over/under-voltage, over-temperature, stall, sensor loss, timeout, NaN/Inf guards, warnings vs faults, debounce and hysteresis
 - [x] Mode-transition safety baseline: `set_mode()` only in `Idle`, explicit `stop() → set_mode() → start()` sequence, `Result`-based transition errors
 - [x] Bumpless mode-transfer baseline: dq voltage slew-rate limit (`voltage_slew_rate`), active controller state reset on stop/fault-clear, smooth ramp from safe output to target voltage
-- [ ] True dual-axis `id` / `iq` current control (currently only a scalar q-axis/current loop with `ud = 0`)
+- [x] True dual-axis `id` / `iq` current control (separate d/q current PIDs with `ud` / `uq` output)
 - [ ] Unified torque / current / velocity / position limiting
 - [ ] Bus-voltage measurement and compensation (measurement input and protection thresholds exist; modulator/control compensation is still TODO)
 
-Next recommended order: dual-axis current control.
+Next recommended order: unified torque / current / velocity / position limiting.
 
 ### P0+ — Simulation fidelity follow-ups (optional)
 

@@ -1,3 +1,17 @@
+//! 位置 / 速度 / d-q 双轴电流级联控制器。
+//!
+//! # d/q 轴说明
+//!
+//! - 磁场定向后，d 轴与转子磁链同向；`id` 是定子电流的 d 轴分量，
+//!   用来建立或削弱定子磁链（弱磁时通常给负 `id_ref`），它本身不直接产生 SPMSM 的有功转矩。
+//! - q 轴是转矩轴。表贴式 SPMSM（`Ld = Lq`）的电磁转矩近似为
+//!   `T_e = 1.5 * p * psi_f * iq`；凸极 IPMSM 还会多出一项磁阻转矩
+//!   `1.5 * p * (Ld - Lq) * id * iq`。
+//! - 因此 SPMSM 正常运行时通常令 `id_ref = 0`，主要由 q 轴电流环控制转矩。
+//! - 仍然保留 d 轴电流闭环的原因：维持 `id = 0` 以抑制交叉耦合和参数误差、
+//!   输出完整的 `(ud, uq)` 电压矢量、并给后续的弱磁控制 / MTPA / 交叉耦合前馈解耦留接口。
+//! - 当前实现仅包含 d/q 两轴独立 PI 电流环，尚未实现交叉耦合前馈解耦、弱磁和 MTPA。
+
 use crate::control::pid_controller::{PIDController, PIDControllerParam};
 use crate::core::system::ResetableSystem;
 use crate::core::frequency_divider::FrequencyDivider;
@@ -36,15 +50,22 @@ impl Default for LoopDividers {
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PosVelCurrCascadeControllerParam {
-	pub current_loop_pid_param: PIDControllerParam,
+	pub current_d_loop_pid_param: PIDControllerParam,
+	pub current_q_loop_pid_param: PIDControllerParam,
 	pub velocity_loop_pid_param: PIDControllerParam,
 	pub position_loop_pid_param: PIDControllerParam,
 
 	pub loop_dividers: LoopDividers,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PosVelCurrCascadeControllerOutput {
+	pub ud: f32,
+	pub uq: f32,
+}
+
 pub struct PosVelCurrCascadeControllerState {
-	uq: f32,
+	output: PosVelCurrCascadeControllerOutput,
 }
 
 #[derive(Clone, Copy)]
@@ -55,8 +76,14 @@ pub struct PosVelCurrCascadeControllerInput {
 	pub velocity_ref: f32,
 	pub velocity_meas: f32,
 
-	pub current_ref: f32,
-	pub current_meas: f32,
+	/// d 轴电流参考 /A（通常为 0，弱磁时为负值）
+	pub current_d_ref: f32,
+	/// q 轴电流参考 /A（转矩电流）
+	pub current_q_ref: f32,
+	/// d 轴电流反馈 /A
+	pub current_d_meas: f32,
+	/// q 轴电流反馈 /A
+	pub current_q_meas: f32,
 
 	pub torque_ref: f32,
 }
@@ -68,8 +95,10 @@ impl Default for PosVelCurrCascadeControllerInput {
 			position_meas: 0.0,
 			velocity_ref: 0.0,
 			velocity_meas: 0.0,
-			current_ref: 0.0,
-			current_meas: 0.0,
+			current_d_ref: 0.0,
+			current_q_ref: 0.0,
+			current_d_meas: 0.0,
+			current_q_meas: 0.0,
 			torque_ref: 0.0,
 		}
 	}
@@ -80,13 +109,15 @@ impl PosVelCurrCascadeControllerInput {
 		position_ref: f32,
 		position_meas: f32,
 		velocity_meas: f32,
-		current_meas: f32,
+		current_d_meas: f32,
+		current_q_meas: f32,
 	) -> Self {
 		Self {
 			position_ref,
 			position_meas,
 			velocity_meas,
-			current_meas,
+			current_d_meas,
+			current_q_meas,
 			..Default::default()
 		}
 	}
@@ -95,13 +126,15 @@ impl PosVelCurrCascadeControllerInput {
 		velocity_ref: f32,
 		position_meas: f32,
 		velocity_meas: f32,
-		current_meas: f32,
+		current_d_meas: f32,
+		current_q_meas: f32,
 	) -> Self {
 		Self {
 			position_meas,
 			velocity_ref,
 			velocity_meas,
-			current_meas,
+			current_d_meas,
+			current_q_meas,
 			..Default::default()
 		}
 	}
@@ -110,24 +143,30 @@ impl PosVelCurrCascadeControllerInput {
 		velocity_ref: f32,
 		position_meas: f32,
 		velocity_meas: f32,
-		current_meas: f32,
+		current_d_meas: f32,
+		current_q_meas: f32,
 	) -> Self {
 		Self {
 			position_meas,
 			velocity_ref,
 			velocity_meas,
-			current_meas,
+			current_d_meas,
+			current_q_meas,
 			..Default::default()
 		}
 	}
 
 	pub fn for_current(
-		current_ref: f32,
-		current_meas: f32,
+		current_d_ref: f32,
+		current_q_ref: f32,
+		current_d_meas: f32,
+		current_q_meas: f32,
 	) -> Self {
 		Self {
-			current_ref,
-			current_meas,
+			current_d_ref,
+			current_q_ref,
+			current_d_meas,
+			current_q_meas,
 			..Default::default()
 		}
 	}
@@ -150,7 +189,8 @@ pub struct PosVelCurrCascadeController {
 	input: PosVelCurrCascadeControllerInput,
 	state: PosVelCurrCascadeControllerState,
 
-	current_loop_pid: PIDController,
+	current_d_loop_pid: PIDController,
+	current_q_loop_pid: PIDController,
 	velocity_loop_pid: PIDController,
 	position_loop_pid: PIDController,
 
@@ -174,14 +214,17 @@ impl ResetableSystem for PosVelCurrCascadeController {
 	type Param = PosVelCurrCascadeControllerParam;
 	type State = PosVelCurrCascadeControllerState;
 	type Input = PosVelCurrCascadeControllerInput;
-	type Output = f32;
+	type Output = PosVelCurrCascadeControllerOutput;
 
 	fn new(param: Self::Param) -> Self {
 		Self {
 			input: PosVelCurrCascadeControllerInput::default(),
-			state: PosVelCurrCascadeControllerState { uq: 0.0 },
+			state: PosVelCurrCascadeControllerState {
+				output: PosVelCurrCascadeControllerOutput::default(),
+			},
 
-			current_loop_pid: PIDController::new(param.current_loop_pid_param),
+			current_d_loop_pid: PIDController::new(param.current_d_loop_pid_param),
+			current_q_loop_pid: PIDController::new(param.current_q_loop_pid_param),
 			velocity_loop_pid: PIDController::new(param.velocity_loop_pid_param),
 			position_loop_pid: PIDController::new(param.position_loop_pid_param),
 
@@ -201,14 +244,13 @@ impl ResetableSystem for PosVelCurrCascadeController {
 	fn update(&mut self, dt: f32) {
 		// position-loop
 		let velocity_ref = if self.mode == CascadeMode::Position {
-			if self.position_loop_div.tick()
-			{
+			if self.position_loop_div.tick() {
 				let pos_dt = dt * self.position_loop_div.div as f32;
 				// todo : considering one more position error rectifying mode 'Multi-turn' (多圈定位)
-				// 	here is 'Position' Mode (最短路径)
-				self.position_loop_pid.set_input(
-					Angle::wrap_to_pi(self.input.position_ref - self.input.position_meas)
-				);
+				//  here is 'Position' Mode (最短路径)
+				self.position_loop_pid.set_input(Angle::wrap_to_pi(
+					self.input.position_ref - self.input.position_meas,
+				));
 				self.position_loop_pid.update(pos_dt);
 			}
 			self.position_loop_pid.output()
@@ -217,27 +259,35 @@ impl ResetableSystem for PosVelCurrCascadeController {
 		};
 
 		// velocity-loop
-		let current_ref = if matches!(self.mode, CascadeMode::Position | CascadeMode::Velocity) {
+		let current_q_ref = if matches!(self.mode, CascadeMode::Position | CascadeMode::Velocity) {
 			if self.velocity_loop_div.tick() {
 				let vel_dt = dt * self.velocity_loop_div.div as f32;
-				self.velocity_loop_pid.set_input(velocity_ref - self.input.velocity_meas);
+				self.velocity_loop_pid
+					.set_input(velocity_ref - self.input.velocity_meas);
 				self.velocity_loop_pid.update(vel_dt);
 			}
 			self.velocity_loop_pid.output()
 		} else {
-			self.input.current_ref
+			self.input.current_q_ref
 		};
+		let current_d_ref = self.input.current_d_ref;
 
-		// current-loop
+		// 电流环：d 轴维持磁链/弱磁电流，q 轴控制转矩电流
 		if self.current_loop_div.tick() {
-			self.current_loop_pid.set_input(current_ref - self.input.current_meas);
-			self.current_loop_pid.update(dt);
+			self.current_d_loop_pid
+				.set_input(current_d_ref - self.input.current_d_meas);
+			self.current_d_loop_pid.update(dt);
+
+			self.current_q_loop_pid
+				.set_input(current_q_ref - self.input.current_q_meas);
+			self.current_q_loop_pid.update(dt);
 		}
-		let torque_ref = self.current_loop_pid.output();
+		let ud = self.current_d_loop_pid.output();
+		let uq = self.current_q_loop_pid.output();
 
 		if self.log_print_div.tick() {
 			debug!(
-				"dt : {}, pos_ref : {}, pos_meas : {}, vel_ref : {} (RPM : {}), vel_meas : {} (RPM : {}), curr_ref : {}, curr_meas : {}",
+				"dt : {}, pos_ref : {}, pos_meas : {}, vel_ref : {} (RPM : {}), vel_meas : {} (RPM : {}), curr_d_ref : {}, curr_d_meas : {}, curr_q_ref : {}, curr_q_meas : {}, ud : {}, uq : {}",
 				dt,
 				self.input.position_ref,
 				self.input.position_meas,
@@ -245,23 +295,28 @@ impl ResetableSystem for PosVelCurrCascadeController {
 				velocity_ref / (2.0 * PI) * 60.0,
 				self.input.velocity_meas,
 				self.input.velocity_meas / (2.0 * PI) * 60.0,
-				current_ref,
-				self.input.current_meas,
+				current_d_ref,
+				self.input.current_d_meas,
+				current_q_ref,
+				self.input.current_q_meas,
+				ud,
+				uq,
 			);
 		}
 
-		self.state.uq = torque_ref;
+		self.state.output = PosVelCurrCascadeControllerOutput { ud, uq };
 	}
 
 	fn output(&self) -> Self::Output {
-		self.state.uq
+		self.state.output
 	}
 
 	fn reset(&mut self) {
 		self.input = PosVelCurrCascadeControllerInput::default();
-		self.state.uq = 0.0;
+		self.state.output = PosVelCurrCascadeControllerOutput::default();
 
-		self.current_loop_pid.reset();
+		self.current_d_loop_pid.reset();
+		self.current_q_loop_pid.reset();
 		self.velocity_loop_pid.reset();
 		self.position_loop_pid.reset();
 

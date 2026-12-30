@@ -73,7 +73,14 @@ pub async fn motor_0_no_angle_sensor_control(
 							output_limit: Some(0.6),
 							integral_limit: Some(0.6),
 						},
-						current_loop_pid_param: PIDControllerParam {
+						current_d_loop_pid_param: PIDControllerParam {
+							kp: 3.0,
+							ki: 100.0,
+							kd: 0.0,
+							output_limit: Some(6.0),
+							integral_limit: Some(6.0),
+						},
+						current_q_loop_pid_param: PIDControllerParam {
 							kp: 3.0,
 							ki: 100.0,
 							kd: 0.0,
@@ -147,7 +154,6 @@ pub async fn motor_0_no_angle_sensor_control(
 			// position_meas * (bldc_motor.pole_pairs as f32),
 			electrical_angle_smo_prev,
 		);
-		let current_meas = iq_meas;
 
 		// angle observer
 		let (i_alpha, i_beta) = CoordinateTransform::clarke(ia_meas, ib_meas, ic_meas);
@@ -171,7 +177,8 @@ pub async fn motor_0_no_angle_sensor_control(
 				electrical_angle_smo / (bldc_motor.pole_pairs as f32),
 			),
 			velocity_meas: vel_meas_smo,
-			current_meas,
+			current_d_meas: id_meas,
+			current_q_meas: iq_meas,
 			bus_voltage_meas: bldc_motor.voltage_power_supply,
 			temperature_meas: 0.0,
 		});

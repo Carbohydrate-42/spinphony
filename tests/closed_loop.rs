@@ -49,14 +49,16 @@ fn new_bldc_plant() -> BldcPlant {
 /// - 位置环：`kp = 10 (rad/s)/rad`，输出限幅 `±50 rad/s`
 /// - 三个环分频均为 1，便于测试中每个周期同时更新
 fn cascade_param() -> PosVelCurrCascadeControllerParam {
+	let current_pid_param = PIDControllerParam {
+		kp: 1.0,
+		ki: 500.0,
+		kd: 0.0,
+		output_limit: Some(VBUS),
+		integral_limit: Some(VBUS),
+	};
 	PosVelCurrCascadeControllerParam {
-		current_loop_pid_param: PIDControllerParam {
-			kp: 1.0,
-			ki: 500.0,
-			kd: 0.0,
-			output_limit: Some(VBUS),
-			integral_limit: Some(VBUS),
-		},
+		current_d_loop_pid_param: current_pid_param,
+		current_q_loop_pid_param: current_pid_param,
 		velocity_loop_pid_param: PIDControllerParam {
 			kp: 0.05,
 			ki: 1.0,
@@ -103,7 +105,8 @@ fn step_controller<P: SimPlant>(runner: &mut MotorRunner, plant: &mut P, command
 	runner.set_measurements(Measurements {
 		position_meas: plant.position(),
 		velocity_meas: plant.velocity(),
-		current_meas: plant.iq(),
+		current_d_meas: plant.id(),
+		current_q_meas: plant.iq(),
 		bus_voltage_meas: VBUS,
 		temperature_meas: 25.0,
 	});
@@ -170,6 +173,36 @@ fn current_loop_tracks_iq_step() {
 		(iq - iq_ref).abs() < 0.1,
 		"iq should track reference, iq = {iq}, id = {}",
 		plant.id()
+	);
+}
+
+/// 双轴电流环测试：同时给定 `id_ref = 0.2 A`、`iq_ref = 0.5 A`，
+/// 检查 d/q 两轴电流都能跟踪参考。
+#[test]
+fn current_loop_tracks_id_and_iq_step() {
+	let mut plant = new_plant();
+	let mut runner = new_runner(MotorRunnerModeParam::Current(cascade_param()));
+
+	let id_ref = 0.2;
+	let iq_ref = 0.5;
+
+	for _ in 0..2000 {
+		step_controller(
+			&mut runner,
+			&mut plant,
+			Command::for_current_dq(id_ref, iq_ref),
+		);
+	}
+
+	let id = plant.id();
+	let iq = plant.iq();
+	assert!(
+		(id - id_ref).abs() < 0.1,
+		"id should track reference, id = {id}, ref = {id_ref}"
+	);
+	assert!(
+		(iq - iq_ref).abs() < 0.1,
+		"iq should track reference, iq = {iq}, ref = {iq_ref}"
 	);
 }
 
