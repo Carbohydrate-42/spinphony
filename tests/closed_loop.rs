@@ -73,6 +73,7 @@ fn cascade_param() -> PosVelCurrCascadeControllerParam {
 			output_limit: Some(50.0),
 			integral_limit: None,
 		},
+		output_limiter: Default::default(),
 		loop_dividers: LoopDividers {
 			current: 1,
 			velocity: 1,

@@ -18,6 +18,61 @@ use crate::core::frequency_divider::FrequencyDivider;
 use crate::math::angle::Angle;
 use core::f32::consts::PI;
 use defmt_or_log::debug;
+use libm::sqrtf;
+
+/// 三级环（位置 / 速度 / dq 电流）的统一输出限幅器配置。
+///
+/// 在位置 / 速度 / dq 电流各级联环之间统一限制参考量，避免每个 PID 各自配置
+/// 输出限幅时出现不一致。所有字段为 `None` 时表示不限制该量。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TripleLoopOutputLimiter {
+	/// 最大 q 轴（转矩）电流 /A
+	pub max_torque_current: Option<f32>,
+	/// 最大 dq 合成电流矢量幅值 /A
+	pub max_current: Option<f32>,
+	/// 最大机械角速度 /(rad/s)
+	pub max_velocity: Option<f32>,
+	/// 最大位置误差 /rad
+	pub max_position_error: Option<f32>,
+}
+
+impl TripleLoopOutputLimiter {
+	#[inline]
+	pub fn limit_position_error(&self, error: f32) -> f32 {
+		Self::clamp_abs(error, self.max_position_error)
+	}
+
+	#[inline]
+	pub fn limit_velocity(&self, velocity: f32) -> f32 {
+		Self::clamp_abs(velocity, self.max_velocity)
+	}
+
+	/// 限制 dq 电流参考：先限制 q 轴转矩电流，再按合成矢量幅值等比缩放。
+	pub fn limit_current(&self, id_ref: f32, iq_ref: f32) -> (f32, f32) {
+		let iq_ref = Self::clamp_abs(iq_ref, self.max_torque_current);
+
+		match self.max_current {
+			Some(limit) if limit.is_finite() && limit >= 0.0 => {
+				let magnitude_sq = id_ref * id_ref + iq_ref * iq_ref;
+				let limit_sq = limit * limit;
+				if magnitude_sq > limit_sq && magnitude_sq > 0.0 {
+					let scale = limit / sqrtf(magnitude_sq);
+					(id_ref * scale, iq_ref * scale)
+				} else {
+					(id_ref, iq_ref)
+				}
+			}
+			_ => (id_ref, iq_ref),
+		}
+	}
+
+	fn clamp_abs(value: f32, limit: Option<f32>) -> f32 {
+		match limit {
+			Some(limit) if limit.is_finite() && limit >= 0.0 => value.clamp(-limit, limit),
+			_ => value,
+		}
+	}
+}
 
 /// 级联控制器支持的模式
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +110,8 @@ pub struct PosVelCurrCascadeControllerParam {
 	pub velocity_loop_pid_param: PIDControllerParam,
 	pub position_loop_pid_param: PIDControllerParam,
 
+	/// 位置 / 速度 / dq 电流统一限幅器
+	pub output_limiter: TripleLoopOutputLimiter,
 	pub loop_dividers: LoopDividers,
 }
 
@@ -185,6 +242,7 @@ impl PosVelCurrCascadeControllerInput {
 
 pub struct PosVelCurrCascadeController {
 	mode: CascadeMode,
+	output_limiter: TripleLoopOutputLimiter,
 
 	input: PosVelCurrCascadeControllerInput,
 	state: PosVelCurrCascadeControllerState,
@@ -218,6 +276,7 @@ impl ResetableSystem for PosVelCurrCascadeController {
 
 	fn new(param: Self::Param) -> Self {
 		Self {
+			output_limiter: param.output_limiter,
 			input: PosVelCurrCascadeControllerInput::default(),
 			state: PosVelCurrCascadeControllerState {
 				output: PosVelCurrCascadeControllerOutput::default(),
@@ -248,15 +307,17 @@ impl ResetableSystem for PosVelCurrCascadeController {
 				let pos_dt = dt * self.position_loop_div.div as f32;
 				// todo : considering one more position error rectifying mode 'Multi-turn' (多圈定位)
 				//  here is 'Position' Mode (最短路径)
-				self.position_loop_pid.set_input(Angle::wrap_to_pi(
-					self.input.position_ref - self.input.position_meas,
-				));
+				let position_error = self.output_limiter.limit_position_error(
+					Angle::wrap_to_pi(self.input.position_ref - self.input.position_meas),
+				);
+				self.position_loop_pid.set_input(position_error);
 				self.position_loop_pid.update(pos_dt);
 			}
 			self.position_loop_pid.output()
 		} else {
 			self.input.velocity_ref
 		};
+		let velocity_ref = self.output_limiter.limit_velocity(velocity_ref);
 
 		// velocity-loop
 		let current_q_ref = if matches!(self.mode, CascadeMode::Position | CascadeMode::Velocity) {
@@ -270,7 +331,9 @@ impl ResetableSystem for PosVelCurrCascadeController {
 		} else {
 			self.input.current_q_ref
 		};
-		let current_d_ref = self.input.current_d_ref;
+		let (current_d_ref, current_q_ref) = self
+			.output_limiter
+			.limit_current(self.input.current_d_ref, current_q_ref);
 
 		// 电流环：d 轴维持磁链/弱磁电流，q 轴控制转矩电流
 		if self.current_loop_div.tick() {

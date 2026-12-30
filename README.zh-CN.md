@@ -71,6 +71,7 @@ let param = MotorRunnerParam {
         current_q_loop_pid_param: PIDControllerParam { /* kp, ki, kd, 限幅 .. */ ..Default::default() },
         velocity_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
         position_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
+        output_limiter: Default::default(), // max_torque_current / max_current / max_velocity / max_position_error
         loop_dividers: Default::default(),
     }),
 };
@@ -122,6 +123,10 @@ loop {
 - 因此 SPMSM 正常运行时通常令 `id_ref = 0`，主要由 q 轴电流环控制转矩。
 - 仍然保留 d 轴电流闭环的原因：维持 `id = 0` 以抑制交叉耦合和参数误差、输出完整的 `(ud, uq)` 电压矢量，并为后续弱磁控制、MTPA 和交叉耦合前馈解耦留接口。
 - 当前实现仅包含 d/q 两轴独立 PI 电流环，尚未实现交叉耦合前馈解耦、弱磁和 MTPA。
+
+### 统一限幅
+
+`TripleLoopOutputLimiter`（通过 `PosVelCurrCascadeControllerParam::output_limiter` 配置）统一管理各级联环的参考量限幅：最大位置误差、最大机械速度、最大 q 轴转矩电流和最大 dq 合成电流幅值（超限时等比缩放，保持 `id` / `iq` 方向不变）。
 
 ## 电机生命周期
 
@@ -180,10 +185,10 @@ Spinphony 距离工业级 FOC 控制栈还有不少差距。相较于成熟电�
 - [x] 模式切换安全基线：`set_mode()` 仅允许在 `Idle` 调用，显式 `stop() → set_mode() → start()` 时序，`Result` 转换错误
 - [x] 无扰模式切换基线：dq 电压 slew rate 限幅（`voltage_slew_rate` / 压摆率）、停机 / 清障时复位活动控制器状态、从安全输出到目标电压平滑过渡
 - [x] 真正的 `id` / `iq` 双轴电流控制（独立 d/q 电流 PID，输出 `ud` / `uq`）
-- [ ] 统一的转矩 / 电流 / 速度 / 位置限幅管理
+- [x] 统一的转矩 / 电流 / 速度 / 位置限幅管理（`TripleLoopOutputLimiter`：q 轴转矩电流限幅、dq 电流矢量限幅、速度限幅与位置误差限幅）
 - [ ] 母线电压测量与补偿（测量输入和保护阈值已支持，调制 / 控制补偿仍待实现）
 
-下一步推荐顺序：统一的转矩 / 电流 / 速度 / 位置限幅管理。
+下一步推荐顺序：母线电压测量与补偿。
 
 ### P0+ —— 仿真保真度可继续深入部分（可选）
 

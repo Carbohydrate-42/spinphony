@@ -71,6 +71,7 @@ let param = MotorRunnerParam {
         current_q_loop_pid_param: PIDControllerParam { /* kp, ki, kd, limits .. */ ..Default::default() },
         velocity_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
         position_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
+        output_limiter: Default::default(), // max_torque_current / max_current / max_velocity / max_position_error
         loop_dividers: Default::default(),
     }),
 };
@@ -122,6 +123,10 @@ loop {
 - Therefore SPMSM operation usually keeps `id_ref = 0` and controls torque mainly through the q-axis current loop.
 - The d-axis current loop is still useful: it holds `id = 0` against cross-coupling and parameter errors, produces the full `(ud, uq)` voltage vector, and leaves room for field weakening, MTPA and decoupling feed-forward.
 - The current implementation has independent d/q PI current loops; cross-coupling feed-forward, field weakening and MTPA are not implemented yet.
+
+### Unified Limits
+
+`TripleLoopOutputLimiter` (configured through `PosVelCurrCascadeControllerParam::output_limiter`) centralizes reference limiting across the cascade: maximum position error, maximum mechanical velocity, maximum q-axis torque current, and maximum dq current vector magnitude (the vector is scaled proportionally so `id` / `iq` keep their direction).
 
 ## Motor Lifecycle
 
@@ -180,10 +185,10 @@ Spinphony is still far from a production-grade FOC stack. Compared with mature m
 - [x] Mode-transition safety baseline: `set_mode()` only in `Idle`, explicit `stop() → set_mode() → start()` sequence, `Result`-based transition errors
 - [x] Bumpless mode-transfer baseline: dq voltage slew-rate limit (`voltage_slew_rate`), active controller state reset on stop/fault-clear, smooth ramp from safe output to target voltage
 - [x] True dual-axis `id` / `iq` current control (separate d/q current PIDs with `ud` / `uq` output)
-- [ ] Unified torque / current / velocity / position limiting
+- [x] Unified torque / current / velocity / position limiting (`TripleLoopOutputLimiter`: q-axis torque-current limit, dq current vector limit, velocity limit and position-error limit)
 - [ ] Bus-voltage measurement and compensation (measurement input and protection thresholds exist; modulator/control compensation is still TODO)
 
-Next recommended order: unified torque / current / velocity / position limiting.
+Next recommended order: bus-voltage measurement and compensation.
 
 ### P0+ — Simulation fidelity follow-ups (optional)
 

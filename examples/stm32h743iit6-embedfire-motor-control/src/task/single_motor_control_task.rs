@@ -89,6 +89,7 @@ pub async fn single_motor_control_task(
 			output_limit: Some(3.0 * (2.0 * PI)),
 			integral_limit: None,
 		},
+		output_limiter: Default::default(),
 		loop_dividers: Default::default(),
 	};
 

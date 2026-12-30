@@ -1,7 +1,10 @@
 use core::f32::consts::PI;
 
 use spinphony::control::pid_controller::{PIDController, PIDControllerParam};
-use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerParam;
+use spinphony::control::pos_vel_curr_cascade_controller::{
+	CascadeMode, PosVelCurrCascadeController, PosVelCurrCascadeControllerInput,
+	PosVelCurrCascadeControllerParam, TripleLoopOutputLimiter,
+};
 use spinphony::control::open_loop_velocity::{
 	OpenLoopVelocity, OpenLoopVelocityInput, OpenLoopVelocityParam,
 };
@@ -159,6 +162,60 @@ fn low_pass_1_pole_uses_exact_discretization() {
 	lpf.set_input(1.0);
 	lpf.update(0.01);
 	assert_close(lpf.output(), 0.5, 1e-6);
+}
+
+#[test]
+fn control_limit_clamps_position_velocity_and_current() {
+	let limiter = TripleLoopOutputLimiter {
+		max_torque_current: Some(0.5),
+		max_current: Some(1.0),
+		max_velocity: Some(10.0),
+		max_position_error: Some(0.5),
+	};
+
+	assert_close(limiter.limit_position_error(2.0), 0.5, 1e-6);
+	assert_close(limiter.limit_position_error(-2.0), -0.5, 1e-6);
+	assert_close(limiter.limit_velocity(20.0), 10.0, 1e-6);
+	assert_close(limiter.limit_velocity(-20.0), -10.0, 1e-6);
+
+	let (id, iq) = limiter.limit_current(0.0, 2.0);
+	assert_close(id, 0.0, 1e-6);
+	assert_close(iq, 0.5, 1e-6);
+
+	let (id, iq) = limiter.limit_current(3.0, 4.0);
+	assert!(iq <= 0.5 + 1e-6);
+	assert!((id * id + iq * iq).sqrt() <= 1.0 + 1e-5);
+}
+
+#[test]
+fn cascade_controller_applies_unified_limits() {
+	let mut controller = PosVelCurrCascadeController::new(PosVelCurrCascadeControllerParam {
+		current_d_loop_pid_param: PIDControllerParam {
+			kp: 1.0,
+			..Default::default()
+		},
+		current_q_loop_pid_param: PIDControllerParam {
+			kp: 1.0,
+			..Default::default()
+		},
+		output_limiter: TripleLoopOutputLimiter {
+			max_torque_current: Some(0.3),
+			max_current: Some(0.5),
+			..Default::default()
+		},
+		..Default::default()
+	});
+	controller.set_mode(CascadeMode::Current);
+	controller.set_input(PosVelCurrCascadeControllerInput {
+		current_d_ref: 10.0,
+		current_q_ref: 10.0,
+		..Default::default()
+	});
+	controller.update(0.001);
+
+	let output = controller.output();
+	assert!(output.uq <= 0.3 + 1e-6);
+	assert!((output.ud * output.ud + output.uq * output.uq).sqrt() <= 0.5 + 1e-4);
 }
 
 #[test]

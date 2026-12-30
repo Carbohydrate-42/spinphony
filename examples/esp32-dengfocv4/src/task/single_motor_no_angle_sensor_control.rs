@@ -87,6 +87,7 @@ pub async fn motor_0_no_angle_sensor_control(
 							output_limit: Some(6.0),
 							integral_limit: Some(6.0),
 						},
+						output_limiter: Default::default(),
 						loop_dividers: Default::default(),
 					},
 					voltage_frequency_launcher_param: VoltageFrequencyLauncherParam {
