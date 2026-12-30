@@ -3,3 +3,4 @@ pub mod pid_controller;
 pub mod pos_vel_curr_cascade_controller;
 pub mod sensorless_velocity;
 pub mod voltage_frequency_launcher;
+pub mod voltage_frequency_launcher_sensorless_velocity;

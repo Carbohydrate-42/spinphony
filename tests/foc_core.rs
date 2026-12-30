@@ -17,10 +17,11 @@ use spinphony::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
 use spinphony::math::angle::Angle;
 use spinphony::math::transforms::CoordinateTransform;
 use spinphony::modulation::modulator::Modulator;
-use spinphony::motor_runner::{
-	Command, Measurements, MotorControlMode, MotorFault, MotorLifecycle, MotorRunner,
-	MotorRunnerModeParam, MotorRunnerParam, MotorTransitionError,
+use spinphony::domain::{
+	Command, Measurements, MotorControlMode, MotorFault, MotorLifecycle, MotorLifecycleControl,
+	MotorRunnerModeParam, MotorRunnerParam, MotorTransitionError, MotorWarning, ProtectionParam,
 };
+use spinphony::motor_runner::MotorRunner;
 
 fn assert_close(actual: f32, expected: f32, eps: f32) {
 	assert!(
@@ -246,6 +247,7 @@ fn motor_runner_open_loop_produces_valid_duties() {
 		voltage_power_supply: vbus,
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
+		protection: Default::default(),
 		mode: MotorRunnerModeParam::OpenLoopVelocity,
 	});
 
@@ -268,13 +270,16 @@ fn motor_runner_switches_mode_with_mode_specific_param() {
 		voltage_power_supply: vbus,
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
+		protection: Default::default(),
 		mode: MotorRunnerModeParam::OpenLoopVelocity,
 	});
 	assert_eq!(mc.mode(), MotorControlMode::OpenLoopVelocity);
 
-	mc.set_mode(MotorRunnerModeParam::Velocity(
-		PosVelCurrCascadeControllerParam::default(),
-	));
+	assert!(mc
+		.set_mode(MotorRunnerModeParam::Velocity(
+			PosVelCurrCascadeControllerParam::default(),
+		))
+		.is_ok());
 	assert_eq!(mc.mode(), MotorControlMode::Velocity);
 
 	mc.set_command(Command::for_velocity(1.0));
@@ -297,9 +302,13 @@ fn motor_runner_sensorless_mode_uses_mode_specific_param() {
 		voltage_power_supply: vbus,
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
-		mode: MotorRunnerModeParam::SensorlessVelocity(Default::default()),
+		protection: Default::default(),
+		mode: MotorRunnerModeParam::VoltageFrequencyLauncherSensorlessVelocity(Default::default()),
 	});
-	assert_eq!(mc.mode(), MotorControlMode::SensorlessVelocity);
+	assert_eq!(
+		mc.mode(),
+		MotorControlMode::VoltageFrequencyLauncherSensorlessVelocity
+	);
 
 	mc.set_command(Command::for_velocity(1.0));
 	mc.set_measurements(Measurements::default());
@@ -375,6 +384,7 @@ fn motor_runner_stop_holds_zero_voltage_until_start() {
 		voltage_power_supply: vbus,
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
+		protection: Default::default(),
 		mode: MotorRunnerModeParam::OpenLoopVelocity,
 	});
 	mc.set_command(Command::for_open_loop_velocity(5.0, 10.0));
@@ -405,6 +415,7 @@ fn motor_runner_reset_clears_state_and_keeps_zero_angle() {
 		voltage_power_supply: vbus,
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
+		protection: Default::default(),
 		mode: MotorRunnerModeParam::OpenLoopVelocity,
 	});
 	mc.set_zero_position_angle(0.5);
@@ -428,6 +439,7 @@ fn motor_runner_lifecycle_align_run_fault_transitions() {
 		voltage_power_supply: vbus,
 		zero_position_angle: 0.0,
 		align_voltage: 2.0,
+		protection: Default::default(),
 		mode: MotorRunnerModeParam::OpenLoopVelocity,
 	});
 
@@ -481,4 +493,202 @@ fn motor_runner_lifecycle_align_run_fault_transitions() {
 	assert_eq!(mc.lifecycle(), MotorLifecycle::Idle);
 	assert_eq!(mc.fault(), None);
 	assert_eq!(mc.clear_fault(), Err(MotorTransitionError::InvalidState));
+}
+
+fn protected_runner(protection: ProtectionParam) -> MotorRunner {
+	let mut mc = MotorRunner::new(MotorRunnerParam {
+		pole_pairs: 4,
+		voltage_power_supply: 24.0,
+		zero_position_angle: 0.0,
+		align_voltage: 0.0,
+		protection,
+		mode: MotorRunnerModeParam::OpenLoopVelocity,
+	});
+	assert!(mc.start().is_ok());
+	mc
+}
+
+fn nominal_measurements() -> Measurements {
+	Measurements {
+		position_meas: 0.0,
+		velocity_meas: 0.0,
+		current_meas: 0.0,
+		bus_voltage_meas: 24.0,
+		temperature_meas: 25.0,
+	}
+}
+
+#[test]
+fn motor_runner_warning_and_fault_thresholds() {
+	let protection = ProtectionParam {
+		current_warning: Some(0.5),
+		current_fault: Some(1.0),
+		warning_hysteresis: 0.1,
+		..Default::default()
+	};
+	let mut mc = protected_runner(protection);
+
+	let mut measurements = nominal_measurements();
+	measurements.current_meas = 0.6;
+	mc.set_measurements(measurements);
+	mc.step(0.001);
+	assert_eq!(mc.lifecycle(), MotorLifecycle::Run);
+	assert!(mc.warnings().contains(MotorWarning::OverCurrent));
+	assert!(mc.telemetry().warnings.contains(MotorWarning::OverCurrent));
+
+	measurements.current_meas = 0.4;
+	mc.set_measurements(measurements);
+	mc.step(0.001);
+	assert!(!mc.warnings().contains(MotorWarning::OverCurrent));
+
+	measurements.current_meas = 1.2;
+	mc.set_measurements(measurements);
+	mc.step(0.001);
+	assert_eq!(
+		mc.lifecycle(),
+		MotorLifecycle::Fault(MotorFault::OverCurrent)
+	);
+	assert!(mc.warnings().contains(MotorWarning::OverCurrent));
+	let (ua, ub, uc) = mc.output();
+	assert_close(ua, 12.0, 1e-4);
+	assert_close(ub, 12.0, 1e-4);
+	assert_close(uc, 12.0, 1e-4);
+}
+
+#[test]
+fn motor_runner_protection_debounces_overcurrent() {
+	let protection = ProtectionParam {
+		current_fault: Some(1.0),
+		fault_debounce: 0.01,
+		..Default::default()
+	};
+	let mut mc = protected_runner(protection);
+	let mut measurements = nominal_measurements();
+	measurements.current_meas = 1.5;
+	mc.set_measurements(measurements);
+
+	mc.step(0.005);
+	assert_eq!(mc.lifecycle(), MotorLifecycle::Run);
+	mc.step(0.005);
+	assert_eq!(
+		mc.lifecycle(),
+		MotorLifecycle::Fault(MotorFault::OverCurrent)
+	);
+}
+
+#[test]
+fn motor_runner_protection_detects_other_faults() {
+	let mut measurements = nominal_measurements();
+
+	let mut mc = protected_runner(ProtectionParam {
+		voltage_over_fault: Some(30.0),
+		..Default::default()
+	});
+	measurements.bus_voltage_meas = 31.0;
+	mc.set_measurements(measurements);
+	mc.step(0.001);
+	assert_eq!(
+		mc.lifecycle(),
+		MotorLifecycle::Fault(MotorFault::OverVoltage)
+	);
+
+	let mut mc = protected_runner(ProtectionParam {
+		voltage_under_fault: Some(20.0),
+		..Default::default()
+	});
+	measurements.bus_voltage_meas = 19.0;
+	mc.set_measurements(measurements);
+	mc.step(0.001);
+	assert_eq!(
+		mc.lifecycle(),
+		MotorLifecycle::Fault(MotorFault::UnderVoltage)
+	);
+
+	let mut mc = protected_runner(ProtectionParam {
+		temperature_fault: Some(80.0),
+		..Default::default()
+	});
+	measurements.bus_voltage_meas = 24.0;
+	measurements.temperature_meas = 90.0;
+	mc.set_measurements(measurements);
+	mc.step(0.001);
+	assert_eq!(
+		mc.lifecycle(),
+		MotorLifecycle::Fault(MotorFault::OverTemperature)
+	);
+
+	let mut mc = protected_runner(ProtectionParam {
+		stall_current: Some(0.5),
+		stall_velocity: Some(1.0),
+		stall_time: Some(0.01),
+		..Default::default()
+	});
+	measurements.temperature_meas = 25.0;
+	measurements.current_meas = 1.0;
+	measurements.velocity_meas = 0.1;
+	mc.set_measurements(measurements);
+	mc.step(0.005);
+	assert_eq!(mc.lifecycle(), MotorLifecycle::Run);
+	mc.step(0.005);
+	assert_eq!(mc.lifecycle(), MotorLifecycle::Fault(MotorFault::Stall));
+
+	let mut mc = protected_runner(ProtectionParam {
+		max_dt: Some(0.01),
+		..Default::default()
+	});
+	measurements.current_meas = 0.0;
+	measurements.velocity_meas = 0.0;
+	mc.set_measurements(measurements);
+	mc.step(0.02);
+	assert_eq!(mc.lifecycle(), MotorLifecycle::Fault(MotorFault::Timeout));
+
+	let mut mc = protected_runner(ProtectionParam::default());
+	measurements.position_meas = f32::NAN;
+	mc.set_measurements(measurements);
+	mc.step(0.001);
+	assert_eq!(mc.lifecycle(), MotorLifecycle::Fault(MotorFault::SensorLost));
+
+	let mut mc = protected_runner(ProtectionParam::default());
+	mc.set_measurements(nominal_measurements());
+	mc.step(f32::NAN);
+	assert_eq!(mc.lifecycle(), MotorLifecycle::Fault(MotorFault::Numerical));
+}
+
+#[test]
+fn motor_runner_set_mode_requires_idle() {
+	let mut mc = MotorRunner::new(MotorRunnerParam {
+		pole_pairs: 4,
+		voltage_power_supply: 24.0,
+		zero_position_angle: 0.0,
+		align_voltage: 0.0,
+		protection: Default::default(),
+		mode: MotorRunnerModeParam::OpenLoopVelocity,
+	});
+
+	assert!(mc
+		.set_mode(MotorRunnerModeParam::Velocity(
+			PosVelCurrCascadeControllerParam::default(),
+		))
+		.is_ok());
+	assert!(mc.start().is_ok());
+	assert_eq!(
+		mc.set_mode(MotorRunnerModeParam::Current(
+			PosVelCurrCascadeControllerParam::default(),
+		)),
+		Err(MotorTransitionError::InvalidState)
+	);
+
+	mc.report_fault(MotorFault::Numerical);
+	assert_eq!(
+		mc.set_mode(MotorRunnerModeParam::Current(
+			PosVelCurrCascadeControllerParam::default(),
+		)),
+		Err(MotorTransitionError::FaultActive(MotorFault::Numerical))
+	);
+	assert!(mc.clear_fault().is_ok());
+	assert!(mc
+		.set_mode(MotorRunnerModeParam::Current(
+			PosVelCurrCascadeControllerParam::default(),
+		))
+		.is_ok());
 }

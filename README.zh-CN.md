@@ -16,6 +16,7 @@ Spinphony 专为裸机嵌入式目标设计：无堆分配，基于 [`libm`](htt
 - **调制方式** —— SPWM、SVPWM（经典扇区法和 Min-Max 零序注入），带电压限幅和母线电压偏置，输出可直接映射为 PWM 占空比
 - **级联控制** —— 位置 → 速度 → 电流（转矩）三环级联，基于带输出限幅和积分抗饱和的 PID 控制器
 - **控制模式** —— 位置 / 速度 / 电流闭环、速度开环，以及无感速度控制（V/F 启动，开环到闭环平滑切换）
+- **保护与告警** —— 过流、过压 / 欠压、过温、堵转、超时与传感器丢失 / 数值检查；非致命 `MotorWarning` 遥测与锁存 `MotorFault` 保护（阈值、去抖、滞回）
 - **无感观测器** —— 滑模反电动势观测器（SMO）+ 锁相环角度观测器（PLL），以及角速度计算器
 - **滤波器** —— 一阶（单极点）低通滤波器
 - **示例** —— 可在主机直接运行的电机唱歌 demo（`cargo run --example motor_singing`），基于核心 `System` 积木实现
@@ -34,10 +35,11 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 
 | 模块 | 内容 |
 |---|---|
-| `math` | `CoordinateTransform`（Clarke / Park 变换）、`Angle` 角度归一化工具 |
+| `math` | `CoordinateTransform`（Clarke / Park 变换）、`Angle` 角度归一化与机械角转电角度工具 |
 | `modulation` | `Modulator` —— SPWM / SVPWM、电压限幅、母线偏置 |
-| `control` | `PosVelCurrCascadeController`、`PIDController`、`OpenLoopVelocity`、`SensorlessVelocity`、`VoltageFrequencyLauncher` |
-| `motor_runner` | 顶层 `MotorRunner`：生命周期状态机（`Idle / Align / Run / Fault`）、`Command` / `Measurements` / `Telemetry`、按模式分发、调制输出 |
+| `control` | `PosVelCurrCascadeController`、`PIDController`、`OpenLoopVelocity`、`SensorlessVelocity`、`VoltageFrequencyLauncher`、`VoltageFrequencyLauncherSensorlessVelocity` |
+| `motor_runner` | 核心 `MotorRunner` 运行时：按模式分发、根据生命周期输出和调制 |
+| `domain` | 领域模型：`Command` / `Measurements` / `Telemetry`、`MotorLifecycleControl` / `MotorLifecycle` / `MotorControlMode` / `MotorTransitionError`、`MotorRunnerParam`，以及 `ProtectionMonitor` / `ProtectionParam` / `MotorFault` / `MotorWarningSet` |
 | `observer` | `AngleObserver` (SMO + PLL)、`SlidingModeBackEmfObserver`、`PhaseLockLoopAngleObserver`、`AngularVelocityCalculator` |
 | `filter` | `LowPass1Pole` |
 | `core` | `ResetableSystem` trait（别名 `System`）、`FrequencyDivider`、`ExecutionLimiter` |
@@ -48,9 +50,10 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 ## 使用示例
 
 ```rust
-use spinphony::motor_runner::{
-    Command, Measurements, MotorRunner, MotorRunnerModeParam, MotorRunnerParam,
+use spinphony::domain::{
+    Command, Measurements, MotorLifecycleControl, MotorRunnerModeParam, MotorRunnerParam,
 };
+use spinphony::motor_runner::MotorRunner;
 use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerParam;
 use spinphony::control::pid_controller::PIDControllerParam;
 
@@ -60,6 +63,7 @@ let param = MotorRunnerParam {
     voltage_power_supply: 24.0, // 母线电压
     zero_position_angle: 0.0,
     align_voltage: 2.4,
+    protection: Default::default(),
     mode: MotorRunnerModeParam::Velocity(PosVelCurrCascadeControllerParam {
         current_loop_pid_param: PIDControllerParam { /* kp, ki, kd, 限幅 .. */ ..Default::default() },
         velocity_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
@@ -81,6 +85,8 @@ loop {
         position_meas: read_encoder(),      // rad
         velocity_meas: estimate_velocity(), // rad/s
         current_meas: read_phase_current(), // A
+        bus_voltage_meas: 24.0,             // V
+        temperature_meas: 25.0,             // °C
     });
 
     motor.step(dt);
@@ -89,7 +95,7 @@ loop {
     let (ua, ub, uc) = motor.output();
     set_pwm_duty(ua, ub, uc);
 
-    // 遥测快照：生命周期、模式、故障和三路电压
+    // 遥测快照：生命周期、模式、故障、告警和三路电压
     let telemetry = motor.telemetry();
     let _ = telemetry;
 }
@@ -103,7 +109,7 @@ loop {
 | `Velocity` | 速度 → 电流双环级联，编码器闭环 |
 | `Current` | 仅电流（转矩）环 |
 | `OpenLoopVelocity` | 速度开环控制（无反馈） |
-| `SensorlessVelocity` | V/F 启动 → SMO + PLL 无感闭环，平滑切换 |
+| `VoltageFrequencyLauncherSensorlessVelocity` | V/F 启动 → SMO + PLL 无感闭环，平滑切换 |
 
 ## 电机生命周期
 
@@ -134,6 +140,9 @@ stateDiagram-v2
 - `Fault(MotorFault)` —— 故障原因作为枚举负载随状态保存；输出零电压矢量，并在 `clear_fault()` 之前拒绝 `start()` / `align()`（返回 `MotorTransitionError::FaultActive`）。
 - `stop()` 会将非 Fault 状态切回 `Idle`；从 Fault 调用时只保持安全输出，不会清除故障。
 - `align()`、`start()`、`clear_fault()` 返回 `Result<(), MotorTransitionError>`，非法转换返回 `Err(MotorTransitionError::InvalidState)`。
+- 生命周期操作由 `MotorLifecycleControl` trait 提供；调用 `MotorRunner` 的 `start()`、`align()`、`stop()`、`report_fault()`、`clear_fault()` 和 `lifecycle()` 时需要导入该 trait。
+- **告警与故障分级** —— `MotorWarning`（过流、过压 / 欠压、过温、过调制、跟踪误差、传感器饱和）为非致命告警，可通过 `warnings()` 或 `telemetry().warnings` 读取，并带滞回自动恢复；配置为 `MotorFault` 的阈值越界会锁存到 `Fault(MotorFault)` 并强制输出安全电压。
+- **安全模式切换** —— `set_mode()` 只允许在 `Idle` 状态调用，顺序为 `stop() → set_mode() → start()`；运行 / 对齐中调用返回 `InvalidState`，故障状态调用返回 `FaultActive(fault)`。
 
 ## 这个库不做什么
 
@@ -155,13 +164,14 @@ Spinphony 距离工业级 FOC 控制栈还有不少差距。相较于成熟电�
 - [x] 基础电机对象仿真器（SPMSM + BLDC）与闭环回归测试 —— 见 `tests/motor_plant`、`tests/closed_loop.rs`
 - [x] `MotorRunner` 生命周期状态机：`Idle / Align / Run / Fault` —— 已实现基础状态切换
 - [x] 拆分 `Command`、`Measurements`、`Telemetry` 类型
-- [ ] 故障检测与保护基线：过流、过压 / 欠压、过温、堵转、传感器丢失、超时、NaN/Inf 防护
-- [ ] 安全的模式切换策略（无扰切换、stop / reset / start 时序）
+- [x] 故障检测与保护基线：过流、过压 / 欠压、过温、堵转、传感器丢失、超时、NaN/Inf 防护、告警与故障分级、去抖与滞回
+- [x] 模式切换安全基线：`set_mode()` 仅允许在 `Idle` 调用，显式 `stop() → set_mode() → start()` 时序，`Result` 转换错误
+- [ ] 无扰模式切换（控制器状态 / 输出连续性）与更完整的 reset / start 时序
 - [ ] 真正的 `id` / `iq` 双轴电流控制（目前只有标量 q 轴/电流环，`ud = 0`）
 - [ ] 统一的转矩 / 电流 / 速度 / 位置限幅管理
-- [ ] 母线电压测量与补偿
+- [ ] 母线电压测量与补偿（测量输入和保护阈值已支持，调制 / 控制补偿仍待实现）
 
-下一步推荐顺序：故障检测与保护基线 + 安全模式切换策略 → 双轴电流控制。
+下一步推荐顺序：无扰模式切换 → 双轴电流控制。
 
 ### P0+ —— 仿真保真度可继续深入部分（可选）
 

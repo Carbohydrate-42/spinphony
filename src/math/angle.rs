@@ -29,4 +29,11 @@ impl Angle {
 	pub fn diff(angle_a: f32, angle_b: f32) -> f32 {
 		Self::wrap_to_pi(angle_a - angle_b)
 	}
+
+	/// 由机械角、零位角和极对数计算电角度 /rad
+	#[inline]
+	pub fn electrical_angle(position_meas: f32, zero_position_angle: f32, pole_pairs: u8) -> f32 {
+		let mech_rel = Self::wrap_to_pi(position_meas - zero_position_angle);
+		Self::wrap_to_pi(mech_rel * (pole_pairs as f32))
+	}
 }

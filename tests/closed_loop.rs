@@ -19,9 +19,10 @@ use spinphony::control::pos_vel_curr_cascade_controller::{
 	LoopDividers, PosVelCurrCascadeControllerParam,
 };
 use spinphony::math::angle::Angle;
-use spinphony::motor_runner::{
-	Command, Measurements, MotorRunner, MotorRunnerModeParam, MotorRunnerParam,
+use spinphony::domain::{
+	Command, Measurements, MotorLifecycleControl, MotorRunnerModeParam, MotorRunnerParam,
 };
+use spinphony::motor_runner::MotorRunner;
 
 /// 母线电压 /V，与 `MotorRunnerParam::voltage_power_supply` 一致。
 const VBUS: f32 = 24.0;
@@ -84,6 +85,7 @@ fn new_runner(mode: MotorRunnerModeParam) -> MotorRunner {
 		voltage_power_supply: VBUS,
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
+		protection: Default::default(),
 		mode,
 	});
 	assert!(runner.start().is_ok());
@@ -100,6 +102,8 @@ fn step_controller<P: SimPlant>(runner: &mut MotorRunner, plant: &mut P, command
 		position_meas: plant.position(),
 		velocity_meas: plant.velocity(),
 		current_meas: plant.iq(),
+		bus_voltage_meas: VBUS,
+		temperature_meas: 25.0,
 	});
 	runner.step(DT);
 	let (ua, ub, uc) = runner.output();

@@ -2,9 +2,10 @@ use crate::driver::hall_sensor::HallSensor;
 use crate::driver::optical_electricity_encoder_v2::EncoderSensor;
 use crate::driver::pmsm_motor_42jsf840as10008::PmsmMotor42JSF840AS10008;
 use crate::driver::triple_shunt_current_sensor_amc1200sdubr::TripleShuntCurrentSensorAmc1200sdubr;
-use spinphony::motor_runner::{
-	Command, Measurements, MotorRunner, MotorRunnerModeParam, MotorRunnerParam,
+use spinphony::domain::{
+	Command, Measurements, MotorLifecycleControl, MotorRunnerModeParam, MotorRunnerParam,
 };
+use spinphony::motor_runner::MotorRunner;
 use spinphony::control::pid_controller::PIDControllerParam;
 use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerParam;
 use spinphony::core::system::System;
@@ -90,6 +91,7 @@ pub async fn single_motor_control_task(
 			voltage_power_supply: pmsm_motor.voltage_power_supply,
 			zero_position_angle: 0.0,
 			align_voltage: 0.0,
+			protection: Default::default(),
 			mode: MotorRunnerModeParam::OpenLoopVelocity,
 		}
 	);
@@ -188,7 +190,9 @@ pub async fn single_motor_control_task(
 	);
 
 	// closed loop
-	motor_controller.set_mode(MotorRunnerModeParam::Position(cascade_controller_param));
+	motor_controller.stop();
+	let _ = motor_controller.set_mode(MotorRunnerModeParam::Position(cascade_controller_param));
+	let _ = motor_controller.start();
 	let mut log_print_div = FrequencyDivider::new(5000);
 	let mut last = Instant::now();
 	loop {
@@ -225,6 +229,8 @@ pub async fn single_motor_control_task(
 			position_meas,
 			velocity_meas,
 			current_meas,
+			bus_voltage_meas: pmsm_motor.voltage_power_supply,
+			temperature_meas: 0.0,
 		});
 
 		motor_controller.step(dt);

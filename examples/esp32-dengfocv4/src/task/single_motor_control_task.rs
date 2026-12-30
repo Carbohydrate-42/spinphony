@@ -1,9 +1,10 @@
 use crate::driver::angle_encoder_as5600::AngleEncoderAs5600;
 use crate::driver::bldc_motor_2208::BldcMotor2208;
 use crate::driver::two_shunt_current_sensor_ina240a2::TwoShuntCurrentSensorIna240a2;
-use spinphony::motor_runner::{
-	Command, Measurements, MotorRunner, MotorRunnerModeParam, MotorRunnerParam,
+use spinphony::domain::{
+	Command, Measurements, MotorLifecycleControl, MotorRunnerModeParam, MotorRunnerParam,
 };
+use spinphony::motor_runner::MotorRunner;
 use spinphony::core::system::System;
 use spinphony::core::frequency_divider::FrequencyDivider;
 use spinphony::filter::low_pass_1_pole::LowPass1PoleParam;
@@ -42,6 +43,7 @@ pub async fn motor_0_control_task(
 			voltage_power_supply: bldc_motor.voltage_power_supply,
 			zero_position_angle: 0.0,
 			align_voltage: 0.0,
+			protection: Default::default(),
 			mode: MotorRunnerModeParam::OpenLoopVelocity,
 		}
 	);
@@ -118,6 +120,8 @@ pub async fn motor_0_control_task(
 			position_meas,
 			velocity_meas,
 			current_meas,
+			bus_voltage_meas: bldc_motor.voltage_power_supply,
+			temperature_meas: 0.0,
 		});
 		foc_controller.step(dt);
 		let (

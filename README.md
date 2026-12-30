@@ -16,6 +16,7 @@ Spinphony is designed for bare-metal embedded targets: no heap allocation, `f32`
 - **Modulation** — SPWM, SVPWM (classic sector method and Min-Max zero-sequence injection), with voltage limiting and DC-bus bias output ready for PWM duty cycles
 - **Cascade control** — position → velocity → current (torque) loops built on a PID controller with output limiting and integral anti-windup
 - **Control modes** — position / velocity / current closed loop, velocity open loop, and sensorless velocity control with V/F launch and a smooth open-loop → closed-loop transition
+- **Protection & warnings** — overcurrent, over/under-voltage, over-temperature, stall, timeout and sensor-loss/numerical checks, with non-fatal `MotorWarning` telemetry and latching `MotorFault` protection (thresholds, debounce and hysteresis)
 - **Sensorless observers** — sliding-mode back-EMF observer + PLL angle observer, plus an angular velocity calculator
 - **Filters** — first-order (single-pole) low-pass filter
 - **Examples** — a host-runnable motor singing demo (`cargo run --example motor_singing`), built on the core `System` blocks
@@ -34,10 +35,11 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 
 | Module | Contents |
 |---|---|
-| `math` | `CoordinateTransform` (Clarke / Park transforms), `Angle` wrapping helpers |
+| `math` | `CoordinateTransform` (Clarke / Park transforms), `Angle` wrapping and mechanical-to-electrical angle helpers |
 | `modulation` | `Modulator` — SPWM / SVPWM, voltage limiting, DC-bus bias |
-| `control` | `PosVelCurrCascadeController`, `PIDController`, `OpenLoopVelocity`, `SensorlessVelocity`, `VoltageFrequencyLauncher` |
-| `motor_runner` | Top-level `MotorRunner`: lifecycle state machine (`Idle / Align / Run / Fault`), `Command` / `Measurements` / `Telemetry`, per-mode dispatch, modulation output |
+| `control` | `PosVelCurrCascadeController`, `PIDController`, `OpenLoopVelocity`, `SensorlessVelocity`, `VoltageFrequencyLauncher`, `VoltageFrequencyLauncherSensorlessVelocity` |
+| `motor_runner` | Core `MotorRunner` runtime: per-mode dispatch, lifecycle-driven output and modulation |
+| `domain` | Domain model types: `Command` / `Measurements` / `Telemetry`, `MotorLifecycleControl` / `MotorLifecycle` / `MotorControlMode` / `MotorTransitionError`, `MotorRunnerParam` and `ProtectionMonitor` / `ProtectionParam` / `MotorFault` / `MotorWarningSet` |
 | `observer` | `AngleObserver` (SMO + PLL), `SlidingModeBackEmfObserver`, `PhaseLockLoopAngleObserver`, `AngularVelocityCalculator` |
 | `filter` | `LowPass1Pole` |
 | `core` | `ResetableSystem` trait (alias `System`), `FrequencyDivider`, `ExecutionLimiter` |
@@ -48,9 +50,10 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 ## Quick Start
 
 ```rust
-use spinphony::motor_runner::{
-    Command, Measurements, MotorRunner, MotorRunnerModeParam, MotorRunnerParam,
+use spinphony::domain::{
+    Command, Measurements, MotorLifecycleControl, MotorRunnerModeParam, MotorRunnerParam,
 };
+use spinphony::motor_runner::MotorRunner;
 use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerParam;
 use spinphony::control::pid_controller::PIDControllerParam;
 
@@ -60,6 +63,7 @@ let param = MotorRunnerParam {
     voltage_power_supply: 24.0, // Vbus
     zero_position_angle: 0.0,
     align_voltage: 2.4,
+    protection: Default::default(),
     mode: MotorRunnerModeParam::Velocity(PosVelCurrCascadeControllerParam {
         current_loop_pid_param: PIDControllerParam { /* kp, ki, kd, limits .. */ ..Default::default() },
         velocity_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
@@ -81,6 +85,8 @@ loop {
         position_meas: read_encoder(),      // rad
         velocity_meas: estimate_velocity(), // rad/s
         current_meas: read_phase_current(), // A
+        bus_voltage_meas: 24.0,             // V
+        temperature_meas: 25.0,             // °C
     });
 
     motor.step(dt);
@@ -89,7 +95,7 @@ loop {
     let (ua, ub, uc) = motor.output();
     set_pwm_duty(ua, ub, uc);
 
-    // Telemetry snapshot: lifecycle, mode, fault and voltage outputs
+    // Telemetry snapshot: lifecycle, mode, fault, warnings and voltage outputs
     let telemetry = motor.telemetry();
     let _ = telemetry;
 }
@@ -103,7 +109,7 @@ loop {
 | `Velocity` | Velocity → current cascade, closed loop with encoder |
 | `Current` | Current (torque) loop only |
 | `OpenLoopVelocity` | Open-loop velocity control (no feedback) |
-| `SensorlessVelocity` | V/F launch → SMO + PLL closed loop, with smooth transition |
+| `VoltageFrequencyLauncherSensorlessVelocity` | V/F launch → SMO + PLL closed loop, with smooth transition |
 
 ## Motor Lifecycle
 
@@ -134,6 +140,9 @@ stateDiagram-v2
 - `Fault(MotorFault)` — the fault reason is carried by the enum variant; outputs the zero voltage vector and rejects `start()` / `align()` with `MotorTransitionError::FaultActive` until `clear_fault()`.
 - `stop()` moves non-Fault states back to `Idle`; from `Fault` it only keeps the safe output and does not clear the fault.
 - `align()`, `start()` and `clear_fault()` return `Result<(), MotorTransitionError>`; illegal transitions return `Err(MotorTransitionError::InvalidState)`.
+- Lifecycle operations are provided by the `MotorLifecycleControl` trait; import it to call `start()`, `align()`, `stop()`, `report_fault()`, `clear_fault()` and `lifecycle()` on `MotorRunner`.
+- **Warnings vs faults** — `MotorWarning` (overcurrent, over/under-voltage, over-temperature, over-modulation, tracking error, sensor saturation) is non-fatal, available through `warnings()` and `telemetry().warnings`, and clears automatically with hysteresis. Threshold crossings configured as `MotorFault` latch into `Fault(MotorFault)` and force a safe output.
+- **Safe mode switching** — `set_mode()` is only accepted in `Idle`; stop first (`stop()`), then `set_mode()`, then `start()`. Calling it while running/aligning returns `InvalidState`; while faulted it returns `FaultActive(fault)`.
 
 ## What This Library Does NOT Do
 
@@ -155,13 +164,14 @@ Spinphony is still far from a production-grade FOC stack. Compared with mature m
 - [x] Basic motor plant simulator (SPMSM + BLDC) and closed-loop regression tests — see `tests/motor_plant` and `tests/closed_loop.rs`
 - [x] `MotorRunner` lifecycle state machine: `Idle / Align / Run / Fault` — basic transitions implemented
 - [x] Separate `Command`, `Measurements` and `Telemetry` types
-- [ ] Fault detection and protection baseline: overcurrent, over/under-voltage, over-temperature, stall, sensor loss, timeout, NaN/Inf guards
-- [ ] Safe mode-transition policy (bumpless transfer, stop/reset/start sequencing)
+- [x] Fault detection and protection baseline: overcurrent, over/under-voltage, over-temperature, stall, sensor loss, timeout, NaN/Inf guards, warnings vs faults, debounce and hysteresis
+- [x] Mode-transition safety baseline: `set_mode()` only in `Idle`, explicit `stop() → set_mode() → start()` sequence, `Result`-based transition errors
+- [ ] Bumpless mode transfer (controller state/output continuity) and richer reset/start sequencing
 - [ ] True dual-axis `id` / `iq` current control (currently only a scalar q-axis/current loop with `ud = 0`)
 - [ ] Unified torque / current / velocity / position limiting
-- [ ] Bus-voltage measurement and compensation
+- [ ] Bus-voltage measurement and compensation (measurement input and protection thresholds exist; modulator/control compensation is still TODO)
 
-Next recommended order: fault protection baseline + safe mode-transition policy → dual-axis current control.
+Next recommended order: bumpless mode transfer → dual-axis current control.
 
 ### P0+ — Simulation fidelity follow-ups (optional)
 

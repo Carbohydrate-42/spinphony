@@ -1,10 +1,11 @@
 use crate::driver::angle_encoder_as5600::AngleEncoderAs5600;
 use crate::driver::bldc_motor_2208::BldcMotor2208;
 use crate::driver::two_shunt_current_sensor_ina240a2::TwoShuntCurrentSensorIna240a2;
-use spinphony::motor_runner::{
-	Command, Measurements, MotorRunner, MotorRunnerModeParam, MotorRunnerParam,
-	SensorlessVelocityModeParam,
+use spinphony::control::voltage_frequency_launcher_sensorless_velocity::VoltageFrequencyLauncherSensorlessVelocityParam;
+use spinphony::domain::{
+	Command, Measurements, MotorLifecycleControl, MotorRunnerModeParam, MotorRunnerParam,
 };
+use spinphony::motor_runner::MotorRunner;
 use spinphony::control::pid_controller::PIDControllerParam;
 use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerParam;
 use spinphony::control::voltage_frequency_launcher::VoltageFrequencyLauncherParam;
@@ -51,41 +52,44 @@ pub async fn motor_0_no_angle_sensor_control(
 			voltage_power_supply: bldc_motor.voltage_power_supply,
 			zero_position_angle: 0.0,
 			align_voltage: 0.0,
-			mode: MotorRunnerModeParam::SensorlessVelocity(SensorlessVelocityModeParam {
-				cascade_controller_param: PosVelCurrCascadeControllerParam {
-					position_loop_pid_param: PIDControllerParam {
-						kp: 5.0,
-						ki: 0.0,
-						kd: 0.2,
-						// 限制 vel_ref
-						output_limit: Some(30.0),
-						integral_limit: None,
+			protection: Default::default(),
+			mode: MotorRunnerModeParam::VoltageFrequencyLauncherSensorlessVelocity(
+				VoltageFrequencyLauncherSensorlessVelocityParam {
+					cascade_controller_param: PosVelCurrCascadeControllerParam {
+						position_loop_pid_param: PIDControllerParam {
+							kp: 5.0,
+							ki: 0.0,
+							kd: 0.2,
+							// 限制 vel_ref
+							output_limit: Some(30.0),
+							integral_limit: None,
+						},
+						velocity_loop_pid_param: PIDControllerParam {
+							kp: 0.05,
+							ki: 0.5,
+							kd: 0.0,
+							// 最大 iq_ref
+							output_limit: Some(0.6),
+							integral_limit: Some(0.6),
+						},
+						current_loop_pid_param: PIDControllerParam {
+							kp: 3.0,
+							ki: 100.0,
+							kd: 0.0,
+							output_limit: Some(6.0),
+							integral_limit: Some(6.0),
+						},
+						loop_dividers: Default::default(),
 					},
-					velocity_loop_pid_param: PIDControllerParam {
-						kp: 0.05,
-						ki: 0.5,
-						kd: 0.0,
-						// 最大 iq_ref
-						output_limit: Some(0.6),
-						integral_limit: Some(0.6),
+					voltage_frequency_launcher_param: VoltageFrequencyLauncherParam {
+						velocity_start: 0.0,
+						velocity_end: TARGET_VEL_RAD_S,
+						ramp_time: 5.0,
+						v_f_ratio: (bldc_motor.voltage_power_supply / 2.0) / (TARGET_VEL_RAD_S),
 					},
-					current_loop_pid_param: PIDControllerParam {
-						kp: 3.0,
-						ki: 100.0,
-						kd: 0.0,
-						output_limit: Some(6.0),
-						integral_limit: Some(6.0),
-					},
-					loop_dividers: Default::default(),
+					sensorless_velocity_param: Default::default(),
 				},
-				voltage_frequency_launcher_param: VoltageFrequencyLauncherParam {
-					velocity_start: 0.0,
-					velocity_end: TARGET_VEL_RAD_S,
-					ramp_time: 5.0,
-					v_f_ratio: (bldc_motor.voltage_power_supply / 2.0) / (TARGET_VEL_RAD_S),
-				},
-				sensorless_velocity_param: Default::default(),
-			}),
+			),
 		}
 	);
 
@@ -167,6 +171,8 @@ pub async fn motor_0_no_angle_sensor_control(
 			),
 			velocity_meas: vel_meas_smo,
 			current_meas,
+			bus_voltage_meas: bldc_motor.voltage_power_supply,
+			temperature_meas: 0.0,
 		});
 
 		motor_controller.step(dt);
