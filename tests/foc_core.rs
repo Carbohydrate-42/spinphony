@@ -14,6 +14,7 @@ use spinphony::control::voltage_frequency_launcher::{
 };
 use spinphony::core::system::System;
 use spinphony::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
+use spinphony::filter::rate_limiter::{RateLimiter, RateLimiterParam};
 use spinphony::math::angle::Angle;
 use spinphony::math::transforms::CoordinateTransform;
 use spinphony::modulation::modulator::Modulator;
@@ -161,6 +162,29 @@ fn low_pass_1_pole_uses_exact_discretization() {
 }
 
 #[test]
+fn rate_limiter_limits_input_rate_and_resets() {
+	let mut limiter = RateLimiter::new(RateLimiterParam {
+		max_rate: Some(10.0),
+	});
+	limiter.set_input(5.0);
+	limiter.update(0.1);
+	assert_close(limiter.output(), 1.0, 1e-6);
+	limiter.update(0.1);
+	assert_close(limiter.output(), 2.0, 1e-6);
+
+	limiter.reset();
+	assert_close(limiter.output(), 0.0, 1e-6);
+	limiter.set_input(5.0);
+	limiter.update(0.1);
+	assert_close(limiter.output(), 1.0, 1e-6);
+
+	let mut unbounded = RateLimiter::new(RateLimiterParam { max_rate: None });
+	unbounded.set_input(5.0);
+	unbounded.update(0.1);
+	assert_close(unbounded.output(), 5.0, 1e-6);
+}
+
+#[test]
 fn voltage_frequency_launcher_ramps_and_handles_zero_ramp_time() {
 	let mut launcher = VoltageFrequencyLauncher::new(VoltageFrequencyLauncherParam {
 		velocity_start: 0.0,
@@ -248,12 +272,13 @@ fn motor_runner_open_loop_produces_valid_duties() {
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
 		protection: Default::default(),
+		voltage_slew_rate: None,
 		mode: MotorRunnerModeParam::OpenLoopVelocity,
 	});
 
 	mc.set_command(Command::for_open_loop_velocity(5.0, 10.0));
 	assert!(mc.start().is_ok());
-	mc.step(0.001);
+	mc.update(0.001);
 
 	let (ua, ub, uc) = mc.output();
 	for v in [ua, ub, uc] {
@@ -271,6 +296,7 @@ fn motor_runner_switches_mode_with_mode_specific_param() {
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
 		protection: Default::default(),
+		voltage_slew_rate: None,
 		mode: MotorRunnerModeParam::OpenLoopVelocity,
 	});
 	assert_eq!(mc.mode(), MotorControlMode::OpenLoopVelocity);
@@ -285,7 +311,7 @@ fn motor_runner_switches_mode_with_mode_specific_param() {
 	mc.set_command(Command::for_velocity(1.0));
 	mc.set_measurements(Measurements::default());
 	assert!(mc.start().is_ok());
-	mc.step(0.001);
+	mc.update(0.001);
 
 	let (ua, ub, uc) = mc.output();
 	for v in [ua, ub, uc] {
@@ -303,6 +329,7 @@ fn motor_runner_sensorless_mode_uses_mode_specific_param() {
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
 		protection: Default::default(),
+		voltage_slew_rate: None,
 		mode: MotorRunnerModeParam::VoltageFrequencyLauncherSensorlessVelocity(Default::default()),
 	});
 	assert_eq!(
@@ -313,7 +340,7 @@ fn motor_runner_sensorless_mode_uses_mode_specific_param() {
 	mc.set_command(Command::for_velocity(1.0));
 	mc.set_measurements(Measurements::default());
 	assert!(mc.start().is_ok());
-	mc.step(0.001);
+	mc.update(0.001);
 
 	let (ua, ub, uc) = mc.output();
 	for v in [ua, ub, uc] {
@@ -385,11 +412,12 @@ fn motor_runner_stop_holds_zero_voltage_until_start() {
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
 		protection: Default::default(),
+		voltage_slew_rate: None,
 		mode: MotorRunnerModeParam::OpenLoopVelocity,
 	});
 	mc.set_command(Command::for_open_loop_velocity(5.0, 10.0));
 	assert!(mc.start().is_ok());
-	mc.step(0.001);
+	mc.update(0.001);
 	assert!(!mc.is_stopped());
 
 	mc.stop();
@@ -399,12 +427,101 @@ fn motor_runner_stop_holds_zero_voltage_until_start() {
 	assert_close(stopped_output.1, vbus * 0.5, 1e-4);
 	assert_close(stopped_output.2, vbus * 0.5, 1e-4);
 
-	mc.step(0.1);
+	mc.update(0.1);
 	assert_eq!(mc.output(), stopped_output);
 
 	assert!(mc.start().is_ok());
 	assert!(!mc.is_stopped());
-	mc.step(0.001);
+	mc.update(0.001);
+}
+
+#[test]
+fn motor_runner_voltage_slew_limits_start_and_restart() {
+	let vbus = 24.0;
+	let mut mc = MotorRunner::new(MotorRunnerParam {
+		pole_pairs: 7,
+		voltage_power_supply: vbus,
+		zero_position_angle: 0.0,
+		align_voltage: 0.0,
+		protection: Default::default(),
+		voltage_slew_rate: Some(100.0),
+		mode: MotorRunnerModeParam::OpenLoopVelocity,
+	});
+	mc.set_command(Command::for_open_loop_velocity(5.0, 10.0));
+	assert!(mc.start().is_ok());
+
+	mc.update(0.001);
+	assert_close(mc.state.park_result.1, 0.1, 1e-4);
+	mc.update(0.001);
+	assert_close(mc.state.park_result.1, 0.2, 1e-4);
+
+	for _ in 0..60 {
+		mc.update(0.001);
+	}
+	assert_close(mc.state.park_result.1, 5.0, 1e-3);
+
+	mc.stop();
+	assert_eq!(mc.state.park_result, (0.0, 0.0, 0.0));
+	assert!(mc.start().is_ok());
+	mc.update(0.001);
+	assert_close(mc.state.park_result.1, 0.1, 1e-4);
+}
+
+#[test]
+fn motor_runner_stop_resets_active_mode_state() {
+	let vbus = 24.0;
+	let mut mc = MotorRunner::new(MotorRunnerParam {
+		pole_pairs: 7,
+		voltage_power_supply: vbus,
+		zero_position_angle: 0.0,
+		align_voltage: 0.0,
+		protection: Default::default(),
+		voltage_slew_rate: None,
+		mode: MotorRunnerModeParam::OpenLoopVelocity,
+	});
+	mc.set_command(Command::for_open_loop_velocity(5.0, 10.0));
+	assert!(mc.start().is_ok());
+	mc.update(0.001);
+	assert_close(mc.state.park_result.2, 0.07, 1e-5);
+	mc.update(0.001);
+	assert_close(mc.state.park_result.2, 0.14, 1e-5);
+
+	mc.stop();
+	assert!(mc.start().is_ok());
+	mc.update(0.001);
+	assert_close(mc.state.park_result.2, 0.07, 1e-5);
+}
+
+#[test]
+fn motor_runner_mode_switch_ramps_from_safe_output() {
+	let mut mc = MotorRunner::new(MotorRunnerParam {
+		pole_pairs: 4,
+		voltage_power_supply: 24.0,
+		zero_position_angle: 0.0,
+		align_voltage: 0.0,
+		protection: Default::default(),
+		voltage_slew_rate: Some(100.0),
+		mode: MotorRunnerModeParam::OpenLoopVelocity,
+	});
+	mc.set_command(Command::for_open_loop_velocity(5.0, 10.0));
+	assert!(mc.start().is_ok());
+	mc.update(0.001);
+	assert_close(mc.state.park_result.1, 0.1, 1e-4);
+
+	mc.stop();
+	let mut cascade_param = PosVelCurrCascadeControllerParam::default();
+	cascade_param.current_loop_pid_param = PIDControllerParam {
+		kp: 1.0,
+		..Default::default()
+	};
+	assert!(mc
+		.set_mode(MotorRunnerModeParam::Current(cascade_param))
+		.is_ok());
+	assert!(mc.start().is_ok());
+	mc.set_command(Command::for_current(5.0));
+	mc.set_measurements(Measurements::default());
+	mc.update(0.001);
+	assert_close(mc.state.park_result.1, 0.1, 1e-4);
 }
 
 #[test]
@@ -416,12 +533,13 @@ fn motor_runner_reset_clears_state_and_keeps_zero_angle() {
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
 		protection: Default::default(),
+		voltage_slew_rate: None,
 		mode: MotorRunnerModeParam::OpenLoopVelocity,
 	});
 	mc.set_zero_position_angle(0.5);
 	mc.set_command(Command::for_open_loop_velocity(5.0, 10.0));
 	assert!(mc.start().is_ok());
-	mc.step(0.001);
+	mc.update(0.001);
 
 	mc.reset();
 	assert_close(mc.get_zero_position_angle(), 0.5, 1e-6);
@@ -440,6 +558,7 @@ fn motor_runner_lifecycle_align_run_fault_transitions() {
 		zero_position_angle: 0.0,
 		align_voltage: 2.0,
 		protection: Default::default(),
+		voltage_slew_rate: None,
 		mode: MotorRunnerModeParam::OpenLoopVelocity,
 	});
 
@@ -452,7 +571,7 @@ fn motor_runner_lifecycle_align_run_fault_transitions() {
 
 	assert!(mc.align().is_ok());
 	assert_eq!(mc.lifecycle(), MotorLifecycle::Align);
-	mc.step(0.001);
+	mc.update(0.001);
 	assert_eq!(mc.state.park_result, (2.0, 0.0, 0.0));
 	let (ua, ub, uc) = mc.output();
 	for v in [ua, ub, uc] {
@@ -465,7 +584,7 @@ fn motor_runner_lifecycle_align_run_fault_transitions() {
 	assert!(mc.is_running());
 	assert_eq!(mc.align(), Err(MotorTransitionError::InvalidState));
 	mc.set_command(Command::for_open_loop_velocity(2.0, 10.0));
-	mc.step(0.001);
+	mc.update(0.001);
 	let telemetry = mc.telemetry();
 	assert_eq!(telemetry.lifecycle, MotorLifecycle::Run);
 	assert_eq!(telemetry.mode, MotorControlMode::OpenLoopVelocity);
@@ -486,7 +605,7 @@ fn motor_runner_lifecycle_align_run_fault_transitions() {
 	assert_eq!(mc.lifecycle(), MotorLifecycle::Fault(MotorFault::OverCurrent));
 
 	let fault_output = mc.output();
-	mc.step(0.001);
+	mc.update(0.001);
 	assert_eq!(mc.output(), fault_output);
 
 	assert!(mc.clear_fault().is_ok());
@@ -502,6 +621,7 @@ fn protected_runner(protection: ProtectionParam) -> MotorRunner {
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
 		protection,
+		voltage_slew_rate: None,
 		mode: MotorRunnerModeParam::OpenLoopVelocity,
 	});
 	assert!(mc.start().is_ok());
@@ -531,19 +651,19 @@ fn motor_runner_warning_and_fault_thresholds() {
 	let mut measurements = nominal_measurements();
 	measurements.current_meas = 0.6;
 	mc.set_measurements(measurements);
-	mc.step(0.001);
+	mc.update(0.001);
 	assert_eq!(mc.lifecycle(), MotorLifecycle::Run);
 	assert!(mc.warnings().contains(MotorWarning::OverCurrent));
 	assert!(mc.telemetry().warnings.contains(MotorWarning::OverCurrent));
 
 	measurements.current_meas = 0.4;
 	mc.set_measurements(measurements);
-	mc.step(0.001);
+	mc.update(0.001);
 	assert!(!mc.warnings().contains(MotorWarning::OverCurrent));
 
 	measurements.current_meas = 1.2;
 	mc.set_measurements(measurements);
-	mc.step(0.001);
+	mc.update(0.001);
 	assert_eq!(
 		mc.lifecycle(),
 		MotorLifecycle::Fault(MotorFault::OverCurrent)
@@ -567,9 +687,9 @@ fn motor_runner_protection_debounces_overcurrent() {
 	measurements.current_meas = 1.5;
 	mc.set_measurements(measurements);
 
-	mc.step(0.005);
+	mc.update(0.005);
 	assert_eq!(mc.lifecycle(), MotorLifecycle::Run);
-	mc.step(0.005);
+	mc.update(0.005);
 	assert_eq!(
 		mc.lifecycle(),
 		MotorLifecycle::Fault(MotorFault::OverCurrent)
@@ -586,7 +706,7 @@ fn motor_runner_protection_detects_other_faults() {
 	});
 	measurements.bus_voltage_meas = 31.0;
 	mc.set_measurements(measurements);
-	mc.step(0.001);
+	mc.update(0.001);
 	assert_eq!(
 		mc.lifecycle(),
 		MotorLifecycle::Fault(MotorFault::OverVoltage)
@@ -598,7 +718,7 @@ fn motor_runner_protection_detects_other_faults() {
 	});
 	measurements.bus_voltage_meas = 19.0;
 	mc.set_measurements(measurements);
-	mc.step(0.001);
+	mc.update(0.001);
 	assert_eq!(
 		mc.lifecycle(),
 		MotorLifecycle::Fault(MotorFault::UnderVoltage)
@@ -611,7 +731,7 @@ fn motor_runner_protection_detects_other_faults() {
 	measurements.bus_voltage_meas = 24.0;
 	measurements.temperature_meas = 90.0;
 	mc.set_measurements(measurements);
-	mc.step(0.001);
+	mc.update(0.001);
 	assert_eq!(
 		mc.lifecycle(),
 		MotorLifecycle::Fault(MotorFault::OverTemperature)
@@ -627,9 +747,9 @@ fn motor_runner_protection_detects_other_faults() {
 	measurements.current_meas = 1.0;
 	measurements.velocity_meas = 0.1;
 	mc.set_measurements(measurements);
-	mc.step(0.005);
+	mc.update(0.005);
 	assert_eq!(mc.lifecycle(), MotorLifecycle::Run);
-	mc.step(0.005);
+	mc.update(0.005);
 	assert_eq!(mc.lifecycle(), MotorLifecycle::Fault(MotorFault::Stall));
 
 	let mut mc = protected_runner(ProtectionParam {
@@ -639,18 +759,18 @@ fn motor_runner_protection_detects_other_faults() {
 	measurements.current_meas = 0.0;
 	measurements.velocity_meas = 0.0;
 	mc.set_measurements(measurements);
-	mc.step(0.02);
+	mc.update(0.02);
 	assert_eq!(mc.lifecycle(), MotorLifecycle::Fault(MotorFault::Timeout));
 
 	let mut mc = protected_runner(ProtectionParam::default());
 	measurements.position_meas = f32::NAN;
 	mc.set_measurements(measurements);
-	mc.step(0.001);
+	mc.update(0.001);
 	assert_eq!(mc.lifecycle(), MotorLifecycle::Fault(MotorFault::SensorLost));
 
 	let mut mc = protected_runner(ProtectionParam::default());
 	mc.set_measurements(nominal_measurements());
-	mc.step(f32::NAN);
+	mc.update(f32::NAN);
 	assert_eq!(mc.lifecycle(), MotorLifecycle::Fault(MotorFault::Numerical));
 }
 
@@ -662,6 +782,7 @@ fn motor_runner_set_mode_requires_idle() {
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
 		protection: Default::default(),
+		voltage_slew_rate: None,
 		mode: MotorRunnerModeParam::OpenLoopVelocity,
 	});
 

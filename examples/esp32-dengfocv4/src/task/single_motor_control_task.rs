@@ -44,6 +44,7 @@ pub async fn motor_0_control_task(
 			zero_position_angle: 0.0,
 			align_voltage: 0.0,
 			protection: Default::default(),
+			voltage_slew_rate: None,
 			mode: MotorRunnerModeParam::OpenLoopVelocity,
 		}
 	);
@@ -123,7 +124,7 @@ pub async fn motor_0_control_task(
 			bus_voltage_meas: bldc_motor.voltage_power_supply,
 			temperature_meas: 0.0,
 		});
-		foc_controller.step(dt);
+		foc_controller.update(dt);
 		let (
 			ua_with_vbus_bias,
 			ub_with_vbus_bias,

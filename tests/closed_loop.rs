@@ -2,7 +2,7 @@
 //!
 //! 每个控制周期 `DT = 100 µs` 执行：
 //! 1. 从 `PmsmPlant` 取机械角、机械角速度、q 轴电流作为反馈；
-//! 2. 通过 `Command` / `Measurements` 喂给 `MotorRunner` 并调用 `step(DT)`；
+//! 2. 通过 `Command` / `Measurements` 喂给 `MotorRunner` 并调用 `update(DT)`；
 //! 3. 检查调制输出的三相电压有限且位于 `[0, vbus]`；
 //! 4. 将三相电压送入 `PmsmPlant` 推进对象模型。
 //!
@@ -18,6 +18,7 @@ use spinphony::control::pid_controller::PIDControllerParam;
 use spinphony::control::pos_vel_curr_cascade_controller::{
 	LoopDividers, PosVelCurrCascadeControllerParam,
 };
+use spinphony::core::system::System;
 use spinphony::math::angle::Angle;
 use spinphony::domain::{
 	Command, Measurements, MotorLifecycleControl, MotorRunnerModeParam, MotorRunnerParam,
@@ -86,6 +87,7 @@ fn new_runner(mode: MotorRunnerModeParam) -> MotorRunner {
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
 		protection: Default::default(),
+		voltage_slew_rate: None,
 		mode,
 	});
 	assert!(runner.start().is_ok());
@@ -105,7 +107,7 @@ fn step_controller<P: SimPlant>(runner: &mut MotorRunner, plant: &mut P, command
 		bus_voltage_meas: VBUS,
 		temperature_meas: 25.0,
 	});
-	runner.step(DT);
+	runner.update(DT);
 	let (ua, ub, uc) = runner.output();
 	for v in [ua, ub, uc] {
 		assert!(v.is_finite());

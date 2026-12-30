@@ -116,6 +116,11 @@ pub struct MotorRunnerParam {
 	/// 保护阈值与去抖配置
 	pub protection: ProtectionParam,
 
+	/// dq 电压输出变化率限制 /(V/s)，即 slew rate（压摆率 / 电压变化率）。
+	/// `None` 或 `<= 0` 表示关闭限幅。
+	/// 开启后启动 / 模式切换时电压从当前输出平滑过渡到控制目标，避免阶跃冲击。
+	pub voltage_slew_rate: Option<f32>,
+
 	/// 当前控制模式及其专属参数
 	pub mode: MotorRunnerModeParam,
 }

@@ -41,7 +41,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 | `motor_runner` | Core `MotorRunner` runtime: per-mode dispatch, lifecycle-driven output and modulation |
 | `domain` | Domain model types: `Command` / `Measurements` / `Telemetry`, `MotorLifecycleControl` / `MotorLifecycle` / `MotorControlMode` / `MotorTransitionError`, `MotorRunnerParam` and `ProtectionMonitor` / `ProtectionParam` / `MotorFault` / `MotorWarningSet` |
 | `observer` | `AngleObserver` (SMO + PLL), `SlidingModeBackEmfObserver`, `PhaseLockLoopAngleObserver`, `AngularVelocityCalculator` |
-| `filter` | `LowPass1Pole` |
+| `filter` | `LowPass1Pole`, `RateLimiter` |
 | `core` | `ResetableSystem` trait (alias `System`), `FrequencyDivider`, `ExecutionLimiter` |
 | `examples/motor_singing` | Oscillator, melody player, MIDI note table and Canon in D demo (moved out of the library) |
 | `examples/esp32-dengfocv4` | ESP32 + embassy FOC example (standalone crate, build with the esp toolchain) |
@@ -53,6 +53,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 use spinphony::domain::{
     Command, Measurements, MotorLifecycleControl, MotorRunnerModeParam, MotorRunnerParam,
 };
+use spinphony::core::system::System;
 use spinphony::motor_runner::MotorRunner;
 use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerParam;
 use spinphony::control::pid_controller::PIDControllerParam;
@@ -64,6 +65,7 @@ let param = MotorRunnerParam {
     zero_position_angle: 0.0,
     align_voltage: 2.4,
     protection: Default::default(),
+    voltage_slew_rate: Some(200.0), // V/s，dq 电压变化率上限（slew rate / 压摆率）
     mode: MotorRunnerModeParam::Velocity(PosVelCurrCascadeControllerParam {
         current_loop_pid_param: PIDControllerParam { /* kp, ki, kd, limits .. */ ..Default::default() },
         velocity_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
@@ -89,7 +91,7 @@ loop {
         temperature_meas: 25.0,             // °C
     });
 
-    motor.step(dt);
+    motor.update(dt);
 
     // 3. (ua, ub, uc) already include the Vbus bias — map them to PWM duty cycles
     let (ua, ub, uc) = motor.output();
@@ -135,10 +137,10 @@ stateDiagram-v2
 ```
 
 - `Idle` — control update disabled; outputs the zero voltage vector (`vbus / 2` on all phases).
-- `Align` — outputs the fixed d-axis voltage `align_voltage`; use `set_zero_position_angle()` while the rotor is aligned.
+- `Align` — outputs the fixed d-axis voltage `align_voltage`; update `zero_position_angle` while the rotor is aligned.
 - `Run` — executes the active control mode using `Command` and `Measurements`.
 - `Fault(MotorFault)` — the fault reason is carried by the enum variant; outputs the zero voltage vector and rejects `start()` / `align()` with `MotorTransitionError::FaultActive` until `clear_fault()`.
-- `stop()` moves non-Fault states back to `Idle`; from `Fault` it only keeps the safe output and does not clear the fault.
+- `stop()` moves non-Fault states back to `Idle` and resets the active controller's dynamic state; from `Fault` it only keeps the safe output and does not clear the fault. `voltage_slew_rate` optionally limits the dq voltage rate of change (slew rate / 压摆率) so start / mode switch ramps from the safe output instead of stepping.
 - `align()`, `start()` and `clear_fault()` return `Result<(), MotorTransitionError>`; illegal transitions return `Err(MotorTransitionError::InvalidState)`.
 - Lifecycle operations are provided by the `MotorLifecycleControl` trait; import it to call `start()`, `align()`, `stop()`, `report_fault()`, `clear_fault()` and `lifecycle()` on `MotorRunner`.
 - **Warnings vs faults** — `MotorWarning` (overcurrent, over/under-voltage, over-temperature, over-modulation, tracking error, sensor saturation) is non-fatal, available through `warnings()` and `telemetry().warnings`, and clears automatically with hysteresis. Threshold crossings configured as `MotorFault` latch into `Fault(MotorFault)` and force a safe output.
@@ -166,12 +168,12 @@ Spinphony is still far from a production-grade FOC stack. Compared with mature m
 - [x] Separate `Command`, `Measurements` and `Telemetry` types
 - [x] Fault detection and protection baseline: overcurrent, over/under-voltage, over-temperature, stall, sensor loss, timeout, NaN/Inf guards, warnings vs faults, debounce and hysteresis
 - [x] Mode-transition safety baseline: `set_mode()` only in `Idle`, explicit `stop() → set_mode() → start()` sequence, `Result`-based transition errors
-- [ ] Bumpless mode transfer (controller state/output continuity) and richer reset/start sequencing
+- [x] Bumpless mode-transfer baseline: dq voltage slew-rate limit (`voltage_slew_rate`), active controller state reset on stop/fault-clear, smooth ramp from safe output to target voltage
 - [ ] True dual-axis `id` / `iq` current control (currently only a scalar q-axis/current loop with `ud = 0`)
 - [ ] Unified torque / current / velocity / position limiting
 - [ ] Bus-voltage measurement and compensation (measurement input and protection thresholds exist; modulator/control compensation is still TODO)
 
-Next recommended order: bumpless mode transfer → dual-axis current control.
+Next recommended order: dual-axis current control.
 
 ### P0+ — Simulation fidelity follow-ups (optional)
 

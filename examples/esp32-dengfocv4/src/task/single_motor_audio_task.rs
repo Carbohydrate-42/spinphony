@@ -29,6 +29,7 @@ pub async fn motor_audio_task(
 			zero_position_angle: 0.0,
 			align_voltage: 0.0,
 			protection: Default::default(),
+			voltage_slew_rate: None,
 			mode: MotorRunnerModeParam::Position(PosVelCurrCascadeControllerParam::default()),
 		}
 	);

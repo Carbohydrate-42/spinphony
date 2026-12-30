@@ -9,6 +9,7 @@ use crate::control::voltage_frequency_launcher_sensorless_velocity::{
 	VoltageFrequencyLauncherSensorlessVelocity, VoltageFrequencyLauncherSensorlessVelocityInput,
 };
 use crate::core::system::ResetableSystem;
+use crate::filter::rate_limiter::{RateLimiter, RateLimiterParam};
 use crate::domain::{
 	Command, Measurements, MotorControlMode, MotorFault, MotorLifecycle, MotorLifecycleControl,
 	MotorRunnerModeParam, MotorRunnerParam, MotorRunnerState, MotorTransitionError, MotorWarning,
@@ -70,6 +71,10 @@ pub struct MotorRunner {
 	protection: ProtectionMonitor,
 	align_voltage: f32,
 	zero_position_angle: f32,
+	/// dq 电压变化率上限 /(V/s)，即 slew rate（压摆率）
+	voltage_slew_rate: Option<f32>,
+	voltage_slew_limiter_ud: RateLimiter,
+	voltage_slew_limiter_uq: RateLimiter,
 
 	pub modulator: Modulator,
 }
@@ -96,6 +101,13 @@ impl MotorRunner {
 			protection: ProtectionMonitor::new(param.protection),
 			align_voltage: param.align_voltage,
 			zero_position_angle: param.zero_position_angle,
+			voltage_slew_rate: param.voltage_slew_rate,
+			voltage_slew_limiter_ud: RateLimiter::new(RateLimiterParam {
+				max_rate: param.voltage_slew_rate,
+			}),
+			voltage_slew_limiter_uq: RateLimiter::new(RateLimiterParam {
+				max_rate: param.voltage_slew_rate,
+			}),
 
 			modulator,
 		}
@@ -173,6 +185,20 @@ impl MotorRunner {
 		self.align_voltage = align_voltage;
 	}
 
+	/// 设置 dq 电压 slew rate（压摆率 / 电压变化率上限，单位 V/s）
+	pub fn set_voltage_slew_rate(&mut self, voltage_slew_rate: Option<f32>) {
+		self.voltage_slew_rate = voltage_slew_rate;
+		let param = RateLimiterParam {
+			max_rate: voltage_slew_rate,
+		};
+		self.voltage_slew_limiter_ud.set_param(param);
+		self.voltage_slew_limiter_uq.set_param(param);
+	}
+
+	pub fn voltage_slew_rate(&self) -> Option<f32> {
+		self.voltage_slew_rate
+	}
+
 	pub fn mode(&self) -> MotorControlMode {
 		match &self.runner {
 			MotorRunnerMode::Cascade(controller) => match controller.mode() {
@@ -203,40 +229,7 @@ impl MotorRunner {
 		self.state.triple_phase_voltage_with_vbus_bias
 	}
 
-	/// 推进一个控制周期，根据生命周期状态更新输出。
-	pub fn step(&mut self, dt: f32) {
-		let lifecycle = self.lifecycle();
-		if !matches!(lifecycle, MotorLifecycle::Idle | MotorLifecycle::Fault(_)) {
-			let protection = self.protection.check(dt, &self.measurements);
-			if let Some(fault) = protection.fault {
-				self.report_fault(fault);
-				return;
-			}
-		}
-
-		match lifecycle {
-			MotorLifecycle::Idle | MotorLifecycle::Fault(_) => self.set_safe_output(),
-			MotorLifecycle::Align => {
-				let ud = self.align_voltage;
-				if !ud.is_finite() {
-					self.report_fault(MotorFault::Numerical);
-					return;
-				}
-				self.emit_voltage(ud, 0.0, 0.0);
-			}
-			MotorLifecycle::Run => {
-				let (ud, uq, theta) = self.run_active_mode(dt);
-				if !ud.is_finite() || !uq.is_finite() || !theta.is_finite() {
-					self.report_fault(MotorFault::Numerical);
-					return;
-				}
-				self.emit_voltage(ud, uq, theta);
-			}
-		}
-	}
-
-	/// 清空当前模式控制状态、命令/测量、输出和故障，回到 Idle，保留参数与零位标定。
-	pub fn reset(&mut self) {
+	fn reset_active_mode(&mut self) {
 		match &mut self.runner {
 			MotorRunnerMode::Cascade(controller) => controller.reset(),
 			MotorRunnerMode::OpenLoopVelocity(open_loop_velocity) => open_loop_velocity.reset(),
@@ -244,10 +237,19 @@ impl MotorRunner {
 				sensorless.reset()
 			}
 		}
+	}
 
-		self.command = Command::default();
-		self.measurements = Measurements::default();
-		self.set_lifecycle(MotorLifecycle::Idle);
+	/// 按 slew rate 限制 dq 电压变化率（压摆率限幅）
+	fn limit_voltage_slew(&mut self, ud: f32, uq: f32, dt: f32) -> (f32, f32) {
+		self.voltage_slew_limiter_ud.set_input(ud);
+		self.voltage_slew_limiter_uq.set_input(uq);
+		self.voltage_slew_limiter_ud.update(dt);
+		self.voltage_slew_limiter_uq.update(dt);
+
+		(
+			self.voltage_slew_limiter_ud.output(),
+			self.voltage_slew_limiter_uq.output(),
+		)
 	}
 
 	fn run_active_mode(&mut self, dt: f32) -> (f32, f32, f32) {
@@ -310,6 +312,8 @@ impl MotorRunner {
 	}
 
 	fn set_safe_output(&mut self) {
+		self.voltage_slew_limiter_ud.reset();
+		self.voltage_slew_limiter_uq.reset();
 		self.state.park_result = (0.0, 0.0, 0.0);
 		self.state.triple_phase_voltage = (0.0, 0.0, 0.0);
 		self.state.triple_phase_voltage_with_vbus_bias =
@@ -326,6 +330,7 @@ impl MotorLifecycleControl for MotorRunner {
 		self.lifecycle = lifecycle;
 		match lifecycle {
 			MotorLifecycle::Idle => {
+				self.reset_active_mode();
 				self.protection.reset();
 				self.set_safe_output();
 			}
@@ -355,7 +360,44 @@ impl ResetableSystem for MotorRunner {
 	}
 
 	fn update(&mut self, dt: f32) {
-		self.step(dt);
+		let lifecycle = self.lifecycle();
+		if !matches!(lifecycle, MotorLifecycle::Idle | MotorLifecycle::Fault(_)) {
+			let protection = self.protection.check(dt, &self.measurements);
+			if let Some(fault) = protection.fault {
+				self.report_fault(fault);
+				return;
+			}
+		}
+
+		match lifecycle {
+			MotorLifecycle::Idle | MotorLifecycle::Fault(_) => self.set_safe_output(),
+			MotorLifecycle::Align => {
+				let ud = self.align_voltage;
+				if !ud.is_finite() {
+					self.report_fault(MotorFault::Numerical);
+					return;
+				}
+				let (ud, uq) = self.limit_voltage_slew(ud, 0.0, dt);
+				if !ud.is_finite() || !uq.is_finite() {
+					self.report_fault(MotorFault::Numerical);
+					return;
+				}
+				self.emit_voltage(ud, uq, 0.0);
+			}
+			MotorLifecycle::Run => {
+				let (ud, uq, theta) = self.run_active_mode(dt);
+				if !ud.is_finite() || !uq.is_finite() || !theta.is_finite() {
+					self.report_fault(MotorFault::Numerical);
+					return;
+				}
+				let (ud, uq) = self.limit_voltage_slew(ud, uq, dt);
+				if !ud.is_finite() || !uq.is_finite() {
+					self.report_fault(MotorFault::Numerical);
+					return;
+				}
+				self.emit_voltage(ud, uq, theta);
+			}
+		}
 	}
 
 	fn output(&self) -> Self::Output {
@@ -363,6 +405,8 @@ impl ResetableSystem for MotorRunner {
 	}
 
 	fn reset(&mut self) {
-		MotorRunner::reset(self);
+		self.command = Command::default();
+		self.measurements = Measurements::default();
+		self.set_lifecycle(MotorLifecycle::Idle);
 	}
 }

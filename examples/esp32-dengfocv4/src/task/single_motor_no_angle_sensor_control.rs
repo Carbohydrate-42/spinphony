@@ -53,6 +53,7 @@ pub async fn motor_0_no_angle_sensor_control(
 			zero_position_angle: 0.0,
 			align_voltage: 0.0,
 			protection: Default::default(),
+			voltage_slew_rate: None,
 			mode: MotorRunnerModeParam::VoltageFrequencyLauncherSensorlessVelocity(
 				VoltageFrequencyLauncherSensorlessVelocityParam {
 					cascade_controller_param: PosVelCurrCascadeControllerParam {
@@ -175,7 +176,7 @@ pub async fn motor_0_no_angle_sensor_control(
 			temperature_meas: 0.0,
 		});
 
-		motor_controller.step(dt);
+		motor_controller.update(dt);
 		let (
 			ua_with_vbus_bias,
 			ub_with_vbus_bias,

@@ -92,6 +92,7 @@ pub async fn single_motor_control_task(
 			zero_position_angle: 0.0,
 			align_voltage: 0.0,
 			protection: Default::default(),
+			voltage_slew_rate: None,
 			mode: MotorRunnerModeParam::OpenLoopVelocity,
 		}
 	);
@@ -117,7 +118,7 @@ pub async fn single_motor_control_task(
 			pmsm_motor.voltage_power_supply * 0.05,
 			2.0 * (2.0 * PI),
 		));
-		motor_controller.step(dt);
+		motor_controller.update(dt);
 		let (
 			ua_with_vbus_bias,
 			ub_with_vbus_bias,
@@ -233,7 +234,7 @@ pub async fn single_motor_control_task(
 			temperature_meas: 0.0,
 		});
 
-		motor_controller.step(dt);
+		motor_controller.update(dt);
 		let (
 			ua_with_vbus_bias,
 			ub_with_vbus_bias,
