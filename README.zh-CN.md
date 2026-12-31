@@ -15,6 +15,7 @@ Spinphony 专为裸机嵌入式目标设计：无堆分配，基于 [`libm`](htt
 - **FOC 核心** —— Clarke / Park 变换及其逆变换、角度环绕工具、dq 电流测量
 - **调制方式** —— SPWM、SVPWM（经典扇区法和 Min-Max 零序注入），带电压限幅、母线电压实时补偿和母线偏置，输出可直接映射为 PWM 占空比
 - **级联控制** —— 位置 → 速度 → `id` / `iq` 双轴电流三环级联，基于带输出限幅和积分抗饱和的 PID 控制器
+- **电机 / 板级参数模型** —— `MotorParam` 集中管理极对数、Rs / Ls、永磁体磁链、额定限值与母线电压窗口，并提供电气时间常数 / 转矩常数 / 反电动势估算，以及默认保护阈值与三环输出限幅的派生
 - **控制模式** —— 位置 / 速度 / 电流闭环、速度开环，以及无感速度控制（V/F 启动，开环到闭环平滑切换）
 - **保护与告警** —— 过流、过压 / 欠压、过温、堵转、超时与传感器丢失 / 数值检查；非致命 `MotorWarning` 遥测与锁存 `MotorFault` 保护（阈值、去抖、滞回）
 - **无感观测器** —— 滑模反电动势观测器（SMO）+ 锁相环角度观测器（PLL），以及角速度计算器
@@ -37,8 +38,8 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 |---|---|
 | `math` | `CoordinateTransform`（Clarke / Park 变换）、`Angle` 角度归一化与机械角转电角度工具、`Modulator` —— SPWM / SVPWM、电压限幅、母线偏置 |
 | `control` | `PosVelCurrCascadeController`、`PIDController`、`OpenLoopVelocity`、`SensorlessVelocity`、`VoltageFrequencyLauncher`、`VoltageFrequencyLauncherSensorlessVelocity` |
-| `motor_runner` | 核心 `MotorRunner` 运行时：按模式分发、根据生命周期输出和调制 |
-| `domain` | 领域模型：`Command` / `Measurements` / `Telemetry`、`MotorLifecycleControl` / `MotorLifecycle` / `MotorControlMode` / `MotorTransitionError`、`MotorRunnerParam`，以及 `ProtectionMonitor` / `ProtectionParam` / `MotorFault` / `MotorWarningSet` |
+| `motor_runner` | `MotorRunner`、`MotorRunnerParam` / `MotorRunnerModeParam` / `MotorRunnerState`、`MotorControlMode` —— 运行时：按模式分发、根据生命周期输出和调制 |
+| `domain` | 领域模型：`Command` / `Measurement` / `Telemetry`、`MotorParam`（电机 / 板级参数）、`MotorLifecycleControl` / `MotorLifecycle` / `MotorTransitionError`，以及 `ProtectionMonitor` / `ProtectionParam` / `MotorFault` / `MotorWarningSet` |
 | `observer` | `AngleObserver` (SMO + PLL)、`SlidingModeBackEmfObserver`、`PhaseLockLoopAngleObserver`、`AngularVelocityCalculator` |
 | `filter` | `LowPass1Pole`、`RateLimiter` |
 | `core` | `ResetableSystem` trait（别名 `System`）、`FrequencyDivider`、`ExecutionLimiter` |
@@ -49,28 +50,40 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 ## 使用示例
 
 ```rust
-use spinphony::domain::{
-    Command, Measurements, MotorLifecycleControl, MotorRunnerModeParam, MotorRunnerParam,
-};
+use spinphony::domain::{Command, Measurement, MotorLifecycleControl, MotorParam};
 use spinphony::core::system::System;
-use spinphony::motor_runner::MotorRunner;
+use spinphony::motor_runner::{MotorRunner, MotorRunnerModeParam, MotorRunnerParam};
 use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerParam;
 use spinphony::control::pid_controller::PIDControllerParam;
 
-// 1. 配置全局参数，以及当前模式专属参数
-let param = MotorRunnerParam {
+// 1. 电机 / 板级参数：Rs、Ls、磁链、额定限值、温度与母线电压窗口
+let motor_param = MotorParam {
     pole_pairs: 7,
-    voltage_power_supply: 24.0, // 母线电压
+    rs: 8.25,               // Ω
+    ls: 4.256e-3,           // H（假设 Ld = Lq）
+    flux_linkage: 0.004,    // Wb
+    rated_current: 1.5,     // A
+    max_current: 3.0,       // A
+    max_velocity: 300.0,    // rad/s
+    max_temperature: 80.0,  // °C
+    nominal_bus_voltage: 24.0, // V
+    min_bus_voltage: 20.0,  // V
+    max_bus_voltage: 28.0,  // V
+};
+
+// 2. 配置全局参数，以及当前模式专属参数
+let param = MotorRunnerParam {
+    motor: motor_param,
     zero_position_angle: 0.0,
     align_voltage: 2.4,
-    protection: Default::default(),
+    protection: motor_param.protection_param(), // 也可继续覆盖个别阈值
     voltage_slew_rate: Some(200.0), // V/s，dq 电压变化率上限（slew rate / 压摆率）
     mode: MotorRunnerModeParam::Velocity(PosVelCurrCascadeControllerParam {
         current_d_loop_pid_param: PIDControllerParam { /* kp, ki, kd, 限幅 .. */ ..Default::default() },
         current_q_loop_pid_param: PIDControllerParam { /* kp, ki, kd, 限幅 .. */ ..Default::default() },
         velocity_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
         position_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
-        output_limiter: Default::default(), // max_torque_current / max_current / max_velocity / max_position_error
+        output_limiter: motor_param.output_limiter(), // max_torque_current / max_current / max_velocity / max_position_error
         loop_dividers: Default::default(),
     }),
 };
@@ -84,13 +97,13 @@ let _ = motor.start();
 // 2. 在控制循环中（例如 PWM 周期中断）：
 loop {
     motor.set_command(Command::for_velocity(10.0)); // rad/s
-    motor.set_measurements(Measurements {
-        position_meas: read_encoder(),      // rad
-        velocity_meas: estimate_velocity(), // rad/s
-        current_d_meas: 0.0,               // A (id)
-        current_q_meas: read_phase_current(), // A (iq)
-        bus_voltage_meas: 24.0,             // V
-        temperature_meas: 25.0,             // °C
+    motor.set_measurement(Measurement {
+        position: read_encoder(),       // rad
+        velocity: estimate_velocity(), // rad/s
+        current_d: 0.0,                // A (id)
+        current_q: read_phase_current(), // A (iq)
+        bus_voltage: 24.0,             // V
+        temperature: 25.0,             // °C
     });
 
     motor.update(dt);
@@ -152,7 +165,7 @@ stateDiagram-v2
 
 - `Idle` —— 停止控制更新，输出零电压矢量（三相均为 `vbus / 2`）。
 - `Align` —— 输出固定 d 轴电压 `align_voltage`，转子对齐期间可更新 `zero_position_angle`。
-- `Run` —— 使用 `Command` 和 `Measurements` 执行当前控制模式。
+- `Run` —— 使用 `Command` 和 `Measurement` 执行当前控制模式。
 - `Fault(MotorFault)` —— 故障原因作为枚举负载随状态保存；输出零电压矢量，并在 `clear_fault()` 之前拒绝 `start()` / `align()`（返回 `MotorTransitionError::FaultActive`）。
 - `stop()` 会将非 Fault 状态切回 `Idle` 并复位当前控制器的动态状态；从 Fault 调用时只保持安全输出，不会清除故障。`voltage_slew_rate` 可选地限制 dq 电压变化率（slew rate / 压摆率），使启动 / 模式切换从安全输出平滑过渡而不是阶跃。
 - `align()`、`start()`、`clear_fault()` 返回 `Result<(), MotorTransitionError>`，非法转换返回 `Err(MotorTransitionError::InvalidState)`。
@@ -179,22 +192,22 @@ Spinphony 距离工业级 FOC 控制栈还有不少差距。相较于成熟电�
 
 - [x] 基础电机对象仿真器（SPMSM + BLDC）与闭环回归测试 —— 见 `tests/motor_plant`、`tests/closed_loop.rs`（定位为控制逻辑回归测试，不追求硬件级保真）
 - [x] `MotorRunner` 生命周期状态机：`Idle / Align / Run / Fault` —— 已实现基础状态切换
-- [x] 拆分 `Command`、`Measurements`、`Telemetry` 类型
+- [x] 拆分 `Command`、`Measurement`、`Telemetry` 类型
 - [x] 故障检测与保护基线：过流、过压 / 欠压、过温、堵转、传感器丢失、超时、NaN/Inf 防护、告警与故障分级、去抖与滞回
 - [x] 模式切换安全基线：`set_mode()` 仅允许在 `Idle` 调用，显式 `stop() → set_mode() → start()` 时序，`Result` 转换错误
 - [x] 无扰模式切换基线：dq 电压 slew rate 限幅（`voltage_slew_rate` / 压摆率）、停机 / 清障时复位活动控制器状态、从安全输出到目标电压平滑过渡
 - [x] 真正的 `id` / `iq` 双轴电流控制（独立 d/q 电流 PID，输出 `ud` / `uq`）
 - [x] 统一的转矩 / 电流 / 速度 / 位置限幅管理（`TripleLoopOutputLimiter`：q 轴转矩电流限幅、dq 电流矢量限幅、速度限幅与位置误差限幅）
-- [x] 母线电压测量与补偿（`Measurements::bus_voltage_meas` 每周期更新调制器 `vbus`；无效或 `<= 0` 的测量值会被忽略，保持上一次有效值或标称值）
+- [x] 母线电压测量与补偿（`Measurement::bus_voltage` 每周期更新调制器 `vbus`；无效或 `<= 0` 的测量值会被忽略，保持上一次有效值或标称值）
 
-P0 地基项已完成。下一步推荐顺序：P1 统一的电机 / 板级参数模型。
+P0 地基项已完成，P1 的统一电机 / 板级参数模型也已完成；下一步推荐：标定与调试。
 
 > 现有仿真测试只作为控制逻辑回归（坐标变换符号、环路极性、闭环收敛）使用；更接近硬件的保真度（参数失配、传感器非理想因素、母线纹波、死区、FFT / 波形分析等）不在本仓库内继续堆模型，改为通过 P3 的 MATLAB/Simulink 联合仿真验证。
 
 ### P1 —— 核心控制能力
 
 - [ ] 标定与调试：编码器零位自动标定、电流零偏 / 相序检测、Rs / Ls / 磁链辨识
-- [ ] 统一的电机 / 板级参数模型（Rs、Ls、磁链、额定限值、温度）
+- [x] 统一的电机 / 板级参数模型（Rs、Ls、磁链、额定限值、温度）—— `MotorParam`，并提供电气 / 转矩常数、反电动势估算以及默认保护阈值和输出限幅的派生
 - [ ] 弱磁控制与电压限幅策略
 - [ ] MTPA（最大转矩电流比控制）
 - [ ] 轨迹生成：速度斜坡、梯形 / S 曲线规划

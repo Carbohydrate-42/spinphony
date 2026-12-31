@@ -2,10 +2,8 @@ use crate::driver::hall_sensor::HallSensor;
 use crate::driver::optical_electricity_encoder_v2::EncoderSensor;
 use crate::driver::pmsm_motor_42jsf840as10008::PmsmMotor42JSF840AS10008;
 use crate::driver::triple_shunt_current_sensor_amc1200sdubr::TripleShuntCurrentSensorAmc1200sdubr;
-use spinphony::domain::{
-	Command, Measurements, MotorLifecycleControl, MotorRunnerModeParam, MotorRunnerParam,
-};
-use spinphony::motor_runner::MotorRunner;
+use spinphony::domain::{Command, Measurement, MotorLifecycleControl};
+use spinphony::motor_runner::{MotorRunner, MotorRunnerModeParam, MotorRunnerParam};
 use spinphony::control::pid_controller::PIDControllerParam;
 use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerParam;
 use spinphony::core::system::System;
@@ -95,8 +93,7 @@ pub async fn single_motor_control_task(
 
 	let mut motor_controller = MotorRunner::new(
 		MotorRunnerParam {
-			pole_pairs: pmsm_motor.pole_pairs,
-			voltage_power_supply: pmsm_motor.voltage_power_supply,
+			motor: pmsm_motor.motor_param(),
 			zero_position_angle: 0.0,
 			align_voltage: 0.0,
 			protection: Default::default(),
@@ -233,13 +230,13 @@ pub async fn single_motor_control_task(
 		motor_controller.set_command(Command::for_position(
 			(pmsm_motor.dir as f32) * TARGET_ANGLE_RAD,
 		));
-		motor_controller.set_measurements(Measurements {
-			position_meas,
-			velocity_meas,
-			current_d_meas: id_meas,
-			current_q_meas: iq_meas,
-			bus_voltage_meas: pmsm_motor.voltage_power_supply,
-			temperature_meas: 0.0,
+		motor_controller.set_measurement(Measurement {
+			position: position_meas,
+			velocity: velocity_meas,
+			current_d: id_meas,
+			current_q: iq_meas,
+			bus_voltage: pmsm_motor.voltage_power_supply,
+			temperature: 0.0,
 		});
 
 		motor_controller.update(dt);

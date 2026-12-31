@@ -2,7 +2,7 @@
 //!
 //! 每个控制周期 `DT = 100 µs` 执行：
 //! 1. 从 `PmsmPlant` 取机械角、机械角速度、q 轴电流作为反馈；
-//! 2. 通过 `Command` / `Measurements` 喂给 `MotorRunner` 并调用 `update(DT)`；
+//! 2. 通过 `Command` / `Measurement` 喂给 `MotorRunner` 并调用 `update(DT)`；
 //! 3. 检查调制输出的三相电压有限且位于 `[0, vbus]`；
 //! 4. 将三相电压送入 `PmsmPlant` 推进对象模型。
 //!
@@ -20,17 +20,30 @@ use spinphony::control::pos_vel_curr_cascade_controller::{
 };
 use spinphony::core::system::System;
 use spinphony::math::angle::Angle;
-use spinphony::domain::{
-	Command, Measurements, MotorLifecycleControl, MotorRunnerModeParam, MotorRunnerParam,
-};
-use spinphony::motor_runner::MotorRunner;
+use spinphony::domain::{Command, Measurement, MotorLifecycleControl, MotorParam};
+use spinphony::motor_runner::{MotorRunner, MotorRunnerModeParam, MotorRunnerParam};
 
-/// 母线电压 /V，与 `MotorRunnerParam::voltage_power_supply` 一致。
+/// 母线电压 /V，与 `MotorParam::nominal_bus_voltage` 一致。
 const VBUS: f32 = 24.0;
 /// 控制和仿真周期 /s（10 kHz）。
 const DT: f32 = 1e-4;
 /// 极对数，与 `PmsmPlantParam::default()` 一致。
 const POLE_PAIRS: u8 = 4;
+
+/// 仿真电机 / 板级参数，物理参数与 `PmsmPlantParam::default()` 一致。
+const MOTOR: MotorParam = MotorParam {
+	pole_pairs: POLE_PAIRS,
+	rs: 0.5,
+	ls: 0.5e-3,
+	flux_linkage: 0.01,
+	rated_current: 1.0,
+	max_current: 2.0,
+	max_velocity: 100.0,
+	max_temperature: 80.0,
+	nominal_bus_voltage: VBUS,
+	min_bus_voltage: 18.0,
+	max_bus_voltage: 30.0,
+};
 
 /// 创建默认参数的 PMSM 仿真对象（初始静止）。
 fn new_plant() -> PmsmPlant {
@@ -85,8 +98,7 @@ fn cascade_param() -> PosVelCurrCascadeControllerParam {
 /// 按当前模式创建 `MotorRunner`，并直接进入 Run 状态。
 fn new_runner(mode: MotorRunnerModeParam) -> MotorRunner {
 	let mut runner = MotorRunner::new(MotorRunnerParam {
-		pole_pairs: POLE_PAIRS,
-		voltage_power_supply: VBUS,
+		motor: MOTOR,
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
 		protection: Default::default(),
@@ -103,13 +115,13 @@ fn new_runner(mode: MotorRunnerModeParam) -> MotorRunner {
 /// 同时保证控制环路没有输出 NaN/Inf。
 fn step_controller<P: SimPlant>(runner: &mut MotorRunner, plant: &mut P, command: Command) {
 	runner.set_command(command);
-	runner.set_measurements(Measurements {
-		position_meas: plant.position(),
-		velocity_meas: plant.velocity(),
-		current_d_meas: plant.id(),
-		current_q_meas: plant.iq(),
-		bus_voltage_meas: VBUS,
-		temperature_meas: 25.0,
+	runner.set_measurement(Measurement {
+		position: plant.position(),
+		velocity: plant.velocity(),
+		current_d: plant.id(),
+		current_q: plant.iq(),
+		bus_voltage: VBUS,
+		temperature: 25.0,
 	});
 	runner.update(DT);
 	let (ua, ub, uc) = runner.output();

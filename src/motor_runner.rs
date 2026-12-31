@@ -7,16 +7,70 @@ use crate::control::pos_vel_curr_cascade_controller::{
 };
 use crate::control::voltage_frequency_launcher_sensorless_velocity::{
 	VoltageFrequencyLauncherSensorlessVelocity, VoltageFrequencyLauncherSensorlessVelocityInput,
+	VoltageFrequencyLauncherSensorlessVelocityParam,
 };
 use crate::core::system::ResetableSystem;
 use crate::filter::rate_limiter::{RateLimiter, RateLimiterParam};
 use crate::domain::{
-	Command, Measurements, MotorControlMode, MotorFault, MotorLifecycle, MotorLifecycleControl,
-	MotorRunnerModeParam, MotorRunnerParam, MotorRunnerState, MotorTransitionError, MotorWarning,
-	MotorWarningSet, ProtectionMonitor, ProtectionParam, Telemetry,
+	Command, Measurement, MotorFault, MotorLifecycle, MotorLifecycleControl, MotorParam,
+	MotorTransitionError, MotorWarning, MotorWarningSet, ProtectionMonitor, ProtectionParam,
+	Telemetry,
 };
 use crate::math::angle::Angle;
 use crate::math::modulator::Modulator;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MotorControlMode {
+	Position,
+	Velocity,
+	Current,
+
+	OpenLoopVelocity,
+
+	VoltageFrequencyLauncherSensorlessVelocity,
+}
+
+/// 控制模式及其专属参数：只需为当前模式提供参数
+pub enum MotorRunnerModeParam {
+	Position(PosVelCurrCascadeControllerParam),
+	Velocity(PosVelCurrCascadeControllerParam),
+	Current(PosVelCurrCascadeControllerParam),
+	OpenLoopVelocity,
+	VoltageFrequencyLauncherSensorlessVelocity(
+		VoltageFrequencyLauncherSensorlessVelocityParam,
+	),
+}
+
+pub struct MotorRunnerParam {
+	/// 电机 / 板级参数：极对数、Rs / Ls、磁链、额定限值与母线电压窗口
+	pub motor: MotorParam,
+
+	/// mechanical angle /rad
+	pub zero_position_angle: f32,
+
+	/// Align 状态输出到 d 轴的固定电压 /V
+	pub align_voltage: f32,
+
+	/// 保护阈值与去抖配置
+	pub protection: ProtectionParam,
+
+	/// dq 电压输出变化率限制 /(V/s)，即 slew rate（压摆率 / 电压变化率）。
+	/// `None` 或 `<= 0` 表示关闭限幅。
+	/// 开启后启动 / 模式切换时电压从当前输出平滑过渡到控制目标，避免阶跃冲击。
+	pub voltage_slew_rate: Option<f32>,
+
+	/// 当前控制模式及其专属参数
+	pub mode: MotorRunnerModeParam,
+}
+
+pub struct MotorRunnerState {
+	/// (ua, ub, uc)
+	pub(crate) triple_phase_voltage_with_vbus_bias: (f32, f32, f32),
+	pub triple_phase_voltage: (f32, f32, f32),
+
+	/// (ud, uq, theta)
+	pub park_result: (f32, f32, f32),
+}
 
 /// 运行时只保留当前模式需要的控制块，避免未使用模式的参数和内存开销
 enum MotorRunnerMode {
@@ -60,11 +114,11 @@ impl MotorRunnerMode {
 
 /// 电机运行入口：负责生命周期状态机、模式分发、开环/无感启动流程与调制输出
 pub struct MotorRunner {
-	pole_pairs: u8,
+	motor: MotorParam,
 	runner: MotorRunnerMode,
 
 	command: Command,
-	measurements: Measurements,
+	measurement: Measurement,
 	pub state: MotorRunnerState,
 
 	lifecycle: MotorLifecycle,
@@ -81,16 +135,16 @@ pub struct MotorRunner {
 
 impl MotorRunner {
 	fn from_param(param: MotorRunnerParam) -> Self {
-		let pole_pairs = param.pole_pairs;
-		let modulator = Modulator::new(param.voltage_power_supply);
+		let motor = param.motor;
+		let modulator = Modulator::new(motor.nominal_bus_voltage);
 		let safe_output = modulator.apply_vbus_bias(0.0, 0.0, 0.0);
 
 		Self {
-			pole_pairs,
-			runner: MotorRunnerMode::from_param(param.mode, pole_pairs),
+			motor,
+			runner: MotorRunnerMode::from_param(param.mode, motor.pole_pairs),
 
 			command: Command::default(),
-			measurements: Measurements::default(),
+			measurement: Measurement::default(),
 			state: MotorRunnerState {
 				triple_phase_voltage_with_vbus_bias: safe_output,
 				triple_phase_voltage: (0.0, 0.0, 0.0),
@@ -121,7 +175,7 @@ impl MotorRunner {
 	pub fn set_mode(&mut self, mode: MotorRunnerModeParam) -> Result<(), MotorTransitionError> {
 		match self.lifecycle() {
 			MotorLifecycle::Idle => {
-				self.runner = MotorRunnerMode::from_param(mode, self.pole_pairs);
+				self.runner = MotorRunnerMode::from_param(mode, self.motor.pole_pairs);
 				self.protection.reset();
 				Ok(())
 			}
@@ -138,12 +192,12 @@ impl MotorRunner {
 		self.command
 	}
 
-	pub fn set_measurements(&mut self, measurements: Measurements) {
-		self.measurements = measurements;
+	pub fn set_measurement(&mut self, measurement: Measurement) {
+		self.measurement = measurement;
 	}
 
-	pub fn measurements(&self) -> Measurements {
-		self.measurements
+	pub fn measurement(&self) -> Measurement {
+		self.measurement
 	}
 
 	pub fn warnings(&self) -> MotorWarningSet {
@@ -222,7 +276,12 @@ impl MotorRunner {
 	}
 
 	pub fn get_theta_by_mech_angle(&self, position_meas: f32) -> f32 {
-		Angle::electrical_angle(position_meas, self.zero_position_angle, self.pole_pairs)
+		Angle::electrical_angle(position_meas, self.zero_position_angle, self.motor.pole_pairs)
+	}
+
+	/// 电机 / 板级参数快照。
+	pub fn motor_param(&self) -> MotorParam {
+		self.motor
 	}
 
 	pub fn output(&self) -> (f32, f32, f32) {
@@ -231,14 +290,14 @@ impl MotorRunner {
 
 	/// 当前 modulator 使用的母线电压 /V。
 	///
-	/// 初始为参数中的标称 `voltage_power_supply`；当 `Measurements::bus_voltage_meas`
+	/// 初始为 `MotorParam::nominal_bus_voltage`；当 `Measurement::bus_voltage`
 	/// 有效（有限且 `> 0`）时更新，无效测量不会覆盖上一次有效值。
 	pub fn bus_voltage(&self) -> f32 {
 		self.modulator.vbus()
 	}
 
 	fn update_bus_voltage(&mut self) {
-		let measured = self.measurements.bus_voltage_meas;
+		let measured = self.measurement.bus_voltage;
 		if measured.is_finite() && measured > 0.0 {
 			self.modulator.set_vbus(measured);
 		}
@@ -269,28 +328,28 @@ impl MotorRunner {
 
 	fn run_active_mode(&mut self, dt: f32) -> (f32, f32, f32) {
 		let command = self.command;
-		let measurements = self.measurements;
+		let measurement = self.measurement;
 
 		match &mut self.runner {
 			MotorRunnerMode::Cascade(controller) => {
 				controller.set_input(PosVelCurrCascadeControllerInput {
 					position_ref: command.position_ref,
-					position_meas: measurements.position_meas,
+					position_meas: measurement.position,
 					velocity_ref: command.velocity_ref,
-					velocity_meas: measurements.velocity_meas,
+					velocity_meas: measurement.velocity,
 					current_d_ref: command.current_d_ref,
 					current_q_ref: command.current_q_ref,
-					current_d_meas: measurements.current_d_meas,
-					current_q_meas: measurements.current_q_meas,
+					current_d_meas: measurement.current_d,
+					current_q_meas: measurement.current_q,
 					torque_ref: command.torque_ref,
 				});
 				controller.update(dt);
 				let output = controller.output();
 
 				let theta = Angle::electrical_angle(
-					measurements.position_meas,
+					measurement.position,
 					self.zero_position_angle,
-					self.pole_pairs,
+					self.motor.pole_pairs,
 				);
 
 				(output.ud, output.uq, theta)
@@ -307,11 +366,11 @@ impl MotorRunner {
 			}
 			MotorRunnerMode::VoltageFrequencyLauncherSensorlessVelocity(sensorless) => {
 				sensorless.set_input(VoltageFrequencyLauncherSensorlessVelocityInput {
-					position_meas: measurements.position_meas,
+					position_meas: measurement.position,
 					velocity_ref: command.velocity_ref,
-					velocity_meas: measurements.velocity_meas,
-					current_d_meas: measurements.current_d_meas,
-					current_q_meas: measurements.current_q_meas,
+					velocity_meas: measurement.velocity,
+					current_d_meas: measurement.current_d,
+					current_q_meas: measurement.current_q,
 				});
 				sensorless.update(dt);
 				let output = sensorless.output();
@@ -366,23 +425,23 @@ impl MotorLifecycleControl for MotorRunner {
 impl ResetableSystem for MotorRunner {
 	type Param = MotorRunnerParam;
 	type State = MotorRunnerState;
-	type Input = (Command, Measurements);
+	type Input = (Command, Measurement);
 	type Output = (f32, f32, f32);
 
 	fn new(param: Self::Param) -> Self {
 		Self::from_param(param)
 	}
 
-	fn set_input(&mut self, (command, measurements): Self::Input) {
+	fn set_input(&mut self, (command, measurement): Self::Input) {
 		self.command = command;
-		self.measurements = measurements;
+		self.measurement = measurement;
 	}
 
 	fn update(&mut self, dt: f32) {
 		self.update_bus_voltage();
 		let lifecycle = self.lifecycle();
 		if !matches!(lifecycle, MotorLifecycle::Idle | MotorLifecycle::Fault(_)) {
-			let protection = self.protection.check(dt, &self.measurements);
+			let protection = self.protection.check(dt, &self.measurement);
 			if let Some(fault) = protection.fault {
 				self.report_fault(fault);
 				return;
@@ -426,7 +485,7 @@ impl ResetableSystem for MotorRunner {
 
 	fn reset(&mut self) {
 		self.command = Command::default();
-		self.measurements = Measurements::default();
+		self.measurement = Measurement::default();
 		self.set_lifecycle(MotorLifecycle::Idle);
 	}
 }

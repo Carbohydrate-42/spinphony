@@ -6,7 +6,7 @@
 
 use libm::sqrtf;
 
-use super::motor::Measurements;
+use super::measurement::Measurement;
 
 /// 故障原因枚举。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,15 +204,15 @@ impl ProtectionMonitor {
 	}
 
 	/// 检查一个控制周期的测量值，更新告警集合并返回可能触发的故障。
-	pub fn check(&mut self, dt: f32, measurements: &Measurements) -> ProtectionOutput {
+	pub fn check(&mut self, dt: f32, measurement: &Measurement) -> ProtectionOutput {
 		let hysteresis = self.param.warning_hysteresis.clamp(0.0, 0.99);
 
 		let current = sqrtf(
-			measurements.current_d_meas * measurements.current_d_meas
-				+ measurements.current_q_meas * measurements.current_q_meas,
+			measurement.current_d * measurement.current_d
+				+ measurement.current_q * measurement.current_q,
 		);
-		let bus_voltage = measurements.bus_voltage_meas;
-		let temperature = measurements.temperature_meas;
+		let bus_voltage = measurement.bus_voltage;
+		let temperature = measurement.temperature;
 
 		self.update_high_warning(
 			MotorWarning::OverCurrent,
@@ -239,7 +239,7 @@ impl ProtectionMonitor {
 			hysteresis,
 		);
 
-		let fault = self.check_faults(dt, measurements, current, bus_voltage, temperature);
+		let fault = self.check_faults(dt, measurement, current, bus_voltage, temperature);
 
 		ProtectionOutput {
 			warnings: self.warnings,
@@ -250,17 +250,17 @@ impl ProtectionMonitor {
 	fn check_faults(
 		&mut self,
 		dt: f32,
-		measurements: &Measurements,
+		measurement: &Measurement,
 		current: f32,
 		bus_voltage: f32,
 		temperature: f32,
 	) -> Option<MotorFault> {
-		if !measurements.position_meas.is_finite()
-			|| !measurements.velocity_meas.is_finite()
-			|| !measurements.current_d_meas.is_finite()
-			|| !measurements.current_q_meas.is_finite()
-			|| !measurements.bus_voltage_meas.is_finite()
-			|| !measurements.temperature_meas.is_finite()
+		if !measurement.position.is_finite()
+			|| !measurement.velocity.is_finite()
+			|| !measurement.current_d.is_finite()
+			|| !measurement.current_q.is_finite()
+			|| !measurement.bus_voltage.is_finite()
+			|| !measurement.temperature.is_finite()
 		{
 			return Some(MotorFault::SensorLost);
 		}
@@ -336,7 +336,7 @@ impl ProtectionMonitor {
 			self.param.stall_time,
 		) {
 			let stalled =
-				current >= current_limit && measurements.velocity_meas.abs() <= velocity_limit.abs();
+				current >= current_limit && measurement.velocity.abs() <= velocity_limit.abs();
 			if Self::update_fault_timer(
 				&mut self.state.stall_fault_time,
 				stalled,

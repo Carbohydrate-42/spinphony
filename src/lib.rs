@@ -16,8 +16,10 @@ pub use control::voltage_frequency_launcher_sensorless_velocity::{
 	VoltageFrequencyLauncherSensorlessVelocityParam,
 };
 pub use domain::{
-	Command, Measurements, MotorControlMode, MotorFault, MotorLifecycle, MotorLifecycleControl,
-	MotorRunnerModeParam, MotorRunnerParam, MotorRunnerState, MotorTransitionError, MotorWarning,
-	MotorWarningSet, ProtectionMonitor, ProtectionOutput, ProtectionParam, Telemetry,
+	Command, Measurement, MotorFault, MotorLifecycle, MotorLifecycleControl, MotorParam,
+	MotorTransitionError, MotorWarning, MotorWarningSet, ProtectionMonitor, ProtectionOutput,
+	ProtectionParam, Telemetry,
 };
-pub use motor_runner::MotorRunner;
+pub use motor_runner::{
+	MotorControlMode, MotorRunner, MotorRunnerModeParam, MotorRunnerParam, MotorRunnerState,
+};

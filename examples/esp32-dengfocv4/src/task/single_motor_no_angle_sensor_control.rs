@@ -2,10 +2,8 @@ use crate::driver::angle_encoder_as5600::AngleEncoderAs5600;
 use crate::driver::bldc_motor_2208::BldcMotor2208;
 use crate::driver::two_shunt_current_sensor_ina240a2::TwoShuntCurrentSensorIna240a2;
 use spinphony::control::voltage_frequency_launcher_sensorless_velocity::VoltageFrequencyLauncherSensorlessVelocityParam;
-use spinphony::domain::{
-	Command, Measurements, MotorLifecycleControl, MotorRunnerModeParam, MotorRunnerParam,
-};
-use spinphony::motor_runner::MotorRunner;
+use spinphony::domain::{Command, Measurement, MotorLifecycleControl};
+use spinphony::motor_runner::{MotorRunner, MotorRunnerModeParam, MotorRunnerParam};
 use spinphony::control::pid_controller::PIDControllerParam;
 use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerParam;
 use spinphony::control::voltage_frequency_launcher::VoltageFrequencyLauncherParam;
@@ -48,8 +46,7 @@ pub async fn motor_0_no_angle_sensor_control(
 	// part 2. motor-controller init
 	let mut motor_controller = MotorRunner::new(
 		MotorRunnerParam {
-			pole_pairs: bldc_motor.pole_pairs,
-			voltage_power_supply: bldc_motor.voltage_power_supply,
+			motor: bldc_motor.motor_param(),
 			zero_position_angle: 0.0,
 			align_voltage: 0.0,
 			protection: Default::default(),
@@ -173,15 +170,15 @@ pub async fn motor_0_no_angle_sensor_control(
 
 		// foc controller
 		motor_controller.set_command(Command::for_velocity(TARGET_VEL_RAD_S));
-		motor_controller.set_measurements(Measurements {
-			position_meas: Angle::wrap_to_pi(
+		motor_controller.set_measurement(Measurement {
+			position: Angle::wrap_to_pi(
 				electrical_angle_smo / (bldc_motor.pole_pairs as f32),
 			),
-			velocity_meas: vel_meas_smo,
-			current_d_meas: id_meas,
-			current_q_meas: iq_meas,
-			bus_voltage_meas: bldc_motor.voltage_power_supply,
-			temperature_meas: 0.0,
+			velocity: vel_meas_smo,
+			current_d: id_meas,
+			current_q: iq_meas,
+			bus_voltage: bldc_motor.voltage_power_supply,
+			temperature: 0.0,
 		});
 
 		motor_controller.update(dt);

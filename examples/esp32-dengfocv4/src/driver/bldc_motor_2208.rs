@@ -1,6 +1,7 @@
 use defmt::trace;
 use esp_hal::ledc::channel::{Channel, ChannelIFace};
 use esp_hal::ledc::LowSpeed;
+use spinphony::domain::MotorParam;
 
 pub struct BldcMotor2208<'a> {
 	pwm_a: Channel<'a, LowSpeed>,
@@ -38,6 +39,23 @@ impl<'a> BldcMotor2208<'a> {
 
 			r_s: 8.25,
 			l_s: 4.256e-3,
+		}
+	}
+
+	/// 转化为 `MotorParam`。磁链与额定限值为示例估计值，实际请以实测 / 辨识为准。
+	pub fn motor_param(&self) -> MotorParam {
+		MotorParam {
+			pole_pairs: self.pole_pairs,
+			rs: self.r_s,
+			ls: self.l_s,
+			flux_linkage: 0.004,
+			rated_current: 1.5,
+			max_current: 3.0,
+			max_velocity: 300.0,
+			max_temperature: 80.0,
+			nominal_bus_voltage: self.voltage_power_supply,
+			min_bus_voltage: 9.0,
+			max_bus_voltage: 15.0,
 		}
 	}
 

@@ -22,16 +22,35 @@ use spinphony::math::angle::Angle;
 use spinphony::math::transforms::CoordinateTransform;
 use spinphony::math::modulator::Modulator;
 use spinphony::domain::{
-	Command, Measurements, MotorControlMode, MotorFault, MotorLifecycle, MotorLifecycleControl,
-	MotorRunnerModeParam, MotorRunnerParam, MotorTransitionError, MotorWarning, ProtectionParam,
+	Command, Measurement, MotorFault, MotorLifecycle, MotorLifecycleControl, MotorParam,
+	MotorTransitionError, MotorWarning, ProtectionParam,
 };
-use spinphony::motor_runner::MotorRunner;
+use spinphony::motor_runner::{
+	MotorControlMode, MotorRunner, MotorRunnerModeParam, MotorRunnerParam,
+};
 
 fn assert_close(actual: f32, expected: f32, eps: f32) {
 	assert!(
 		(actual - expected).abs() <= eps,
 		"expected {expected}, got {actual} (eps {eps})"
 	);
+}
+
+/// 测试用电机 / 板级参数。
+fn test_motor(pole_pairs: u8, nominal_bus_voltage: f32) -> MotorParam {
+	MotorParam {
+		pole_pairs,
+		rs: 0.5,
+		ls: 0.5e-3,
+		flux_linkage: 0.01,
+		rated_current: 1.0,
+		max_current: 2.0,
+		max_velocity: 100.0,
+		max_temperature: 80.0,
+		nominal_bus_voltage,
+		min_bus_voltage: nominal_bus_voltage * 0.75,
+		max_bus_voltage: nominal_bus_voltage * 1.25,
+	}
 }
 
 #[test]
@@ -342,8 +361,7 @@ fn sensorless_velocity_enters_closed_loop() {
 #[test]
 fn motor_runner_uses_measured_bus_voltage() {
 	let mut mc = MotorRunner::new(MotorRunnerParam {
-		pole_pairs: 7,
-		voltage_power_supply: 24.0,
+		motor: test_motor(7, 24.0),
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
 		protection: Default::default(),
@@ -356,9 +374,9 @@ fn motor_runner_uses_measured_bus_voltage() {
 	let (ua, _, _) = mc.output();
 	assert_close(ua, 12.0, 1e-4);
 
-	let mut measurements = nominal_measurements();
-	measurements.bus_voltage_meas = 12.0;
-	mc.set_measurements(measurements);
+	let mut measurement = nominal_measurement();
+	measurement.bus_voltage = 12.0;
+	mc.set_measurement(measurement);
 	mc.update(0.001);
 	assert_close(mc.bus_voltage(), 12.0, 1e-6);
 	let (ua, ub, uc) = mc.output();
@@ -366,12 +384,12 @@ fn motor_runner_uses_measured_bus_voltage() {
 	assert_close(ub, 6.0, 1e-4);
 	assert_close(uc, 6.0, 1e-4);
 
-	measurements.bus_voltage_meas = 0.0;
-	mc.set_measurements(measurements);
+	measurement.bus_voltage = 0.0;
+	mc.set_measurement(measurement);
 	mc.update(0.001);
 	assert_close(mc.bus_voltage(), 12.0, 1e-6);
-	measurements.bus_voltage_meas = 12.0;
-	mc.set_measurements(measurements);
+	measurement.bus_voltage = 12.0;
+	mc.set_measurement(measurement);
 
 	mc.set_command(Command::for_open_loop_velocity(10.0, 10.0));
 	assert!(mc.start().is_ok());
@@ -386,8 +404,7 @@ fn motor_runner_uses_measured_bus_voltage() {
 fn motor_runner_open_loop_produces_valid_duties() {
 	let vbus = 24.0;
 	let mut mc = MotorRunner::new(MotorRunnerParam {
-		pole_pairs: 7,
-		voltage_power_supply: vbus,
+		motor: test_motor(7, vbus),
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
 		protection: Default::default(),
@@ -410,8 +427,7 @@ fn motor_runner_open_loop_produces_valid_duties() {
 fn motor_runner_switches_mode_with_mode_specific_param() {
 	let vbus = 24.0;
 	let mut mc = MotorRunner::new(MotorRunnerParam {
-		pole_pairs: 4,
-		voltage_power_supply: vbus,
+		motor: test_motor(4, vbus),
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
 		protection: Default::default(),
@@ -428,7 +444,7 @@ fn motor_runner_switches_mode_with_mode_specific_param() {
 	assert_eq!(mc.mode(), MotorControlMode::Velocity);
 
 	mc.set_command(Command::for_velocity(1.0));
-	mc.set_measurements(Measurements::default());
+	mc.set_measurement(Measurement::default());
 	assert!(mc.start().is_ok());
 	mc.update(0.001);
 
@@ -443,8 +459,7 @@ fn motor_runner_switches_mode_with_mode_specific_param() {
 fn motor_runner_sensorless_mode_uses_mode_specific_param() {
 	let vbus = 24.0;
 	let mut mc = MotorRunner::new(MotorRunnerParam {
-		pole_pairs: 4,
-		voltage_power_supply: vbus,
+		motor: test_motor(4, vbus),
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
 		protection: Default::default(),
@@ -457,7 +472,7 @@ fn motor_runner_sensorless_mode_uses_mode_specific_param() {
 	);
 
 	mc.set_command(Command::for_velocity(1.0));
-	mc.set_measurements(Measurements::default());
+	mc.set_measurement(Measurement::default());
 	assert!(mc.start().is_ok());
 	mc.update(0.001);
 
@@ -526,8 +541,7 @@ fn sensorless_velocity_reset_returns_to_open_loop() {
 fn motor_runner_stop_holds_zero_voltage_until_start() {
 	let vbus = 24.0;
 	let mut mc = MotorRunner::new(MotorRunnerParam {
-		pole_pairs: 7,
-		voltage_power_supply: vbus,
+		motor: test_motor(7, vbus),
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
 		protection: Default::default(),
@@ -558,8 +572,7 @@ fn motor_runner_stop_holds_zero_voltage_until_start() {
 fn motor_runner_voltage_slew_limits_start_and_restart() {
 	let vbus = 24.0;
 	let mut mc = MotorRunner::new(MotorRunnerParam {
-		pole_pairs: 7,
-		voltage_power_supply: vbus,
+		motor: test_motor(7, vbus),
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
 		protection: Default::default(),
@@ -590,8 +603,7 @@ fn motor_runner_voltage_slew_limits_start_and_restart() {
 fn motor_runner_stop_resets_active_mode_state() {
 	let vbus = 24.0;
 	let mut mc = MotorRunner::new(MotorRunnerParam {
-		pole_pairs: 7,
-		voltage_power_supply: vbus,
+		motor: test_motor(7, vbus),
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
 		protection: Default::default(),
@@ -614,8 +626,7 @@ fn motor_runner_stop_resets_active_mode_state() {
 #[test]
 fn motor_runner_mode_switch_ramps_from_safe_output() {
 	let mut mc = MotorRunner::new(MotorRunnerParam {
-		pole_pairs: 4,
-		voltage_power_supply: 24.0,
+		motor: test_motor(4, 24.0),
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
 		protection: Default::default(),
@@ -638,7 +649,7 @@ fn motor_runner_mode_switch_ramps_from_safe_output() {
 		.is_ok());
 	assert!(mc.start().is_ok());
 	mc.set_command(Command::for_current(5.0));
-	mc.set_measurements(Measurements::default());
+	mc.set_measurement(Measurement::default());
 	mc.update(0.001);
 	assert_close(mc.state.park_result.1, 0.1, 1e-4);
 }
@@ -647,8 +658,7 @@ fn motor_runner_mode_switch_ramps_from_safe_output() {
 fn motor_runner_reset_clears_state_and_keeps_zero_angle() {
 	let vbus = 24.0;
 	let mut mc = MotorRunner::new(MotorRunnerParam {
-		pole_pairs: 7,
-		voltage_power_supply: vbus,
+		motor: test_motor(7, vbus),
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
 		protection: Default::default(),
@@ -672,8 +682,7 @@ fn motor_runner_reset_clears_state_and_keeps_zero_angle() {
 fn motor_runner_lifecycle_align_run_fault_transitions() {
 	let vbus = 24.0;
 	let mut mc = MotorRunner::new(MotorRunnerParam {
-		pole_pairs: 4,
-		voltage_power_supply: vbus,
+		motor: test_motor(4, vbus),
 		zero_position_angle: 0.0,
 		align_voltage: 2.0,
 		protection: Default::default(),
@@ -735,8 +744,7 @@ fn motor_runner_lifecycle_align_run_fault_transitions() {
 
 fn protected_runner(protection: ProtectionParam) -> MotorRunner {
 	let mut mc = MotorRunner::new(MotorRunnerParam {
-		pole_pairs: 4,
-		voltage_power_supply: 24.0,
+		motor: test_motor(4, 24.0),
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
 		protection,
@@ -747,14 +755,14 @@ fn protected_runner(protection: ProtectionParam) -> MotorRunner {
 	mc
 }
 
-fn nominal_measurements() -> Measurements {
-	Measurements {
-		position_meas: 0.0,
-		velocity_meas: 0.0,
-		current_d_meas: 0.0,
-		current_q_meas: 0.0,
-		bus_voltage_meas: 24.0,
-		temperature_meas: 25.0,
+fn nominal_measurement() -> Measurement {
+	Measurement {
+		position: 0.0,
+		velocity: 0.0,
+		current_d: 0.0,
+		current_q: 0.0,
+		bus_voltage: 24.0,
+		temperature: 25.0,
 	}
 }
 
@@ -768,21 +776,21 @@ fn motor_runner_warning_and_fault_thresholds() {
 	};
 	let mut mc = protected_runner(protection);
 
-	let mut measurements = nominal_measurements();
-	measurements.current_q_meas = 0.6;
-	mc.set_measurements(measurements);
+	let mut measurement = nominal_measurement();
+	measurement.current_q = 0.6;
+	mc.set_measurement(measurement);
 	mc.update(0.001);
 	assert_eq!(mc.lifecycle(), MotorLifecycle::Run);
 	assert!(mc.warnings().contains(MotorWarning::OverCurrent));
 	assert!(mc.telemetry().warnings.contains(MotorWarning::OverCurrent));
 
-	measurements.current_q_meas = 0.4;
-	mc.set_measurements(measurements);
+	measurement.current_q = 0.4;
+	mc.set_measurement(measurement);
 	mc.update(0.001);
 	assert!(!mc.warnings().contains(MotorWarning::OverCurrent));
 
-	measurements.current_q_meas = 1.2;
-	mc.set_measurements(measurements);
+	measurement.current_q = 1.2;
+	mc.set_measurement(measurement);
 	mc.update(0.001);
 	assert_eq!(
 		mc.lifecycle(),
@@ -803,9 +811,9 @@ fn motor_runner_protection_debounces_overcurrent() {
 		..Default::default()
 	};
 	let mut mc = protected_runner(protection);
-	let mut measurements = nominal_measurements();
-	measurements.current_q_meas = 1.5;
-	mc.set_measurements(measurements);
+	let mut measurement = nominal_measurement();
+	measurement.current_q = 1.5;
+	mc.set_measurement(measurement);
 
 	mc.update(0.005);
 	assert_eq!(mc.lifecycle(), MotorLifecycle::Run);
@@ -818,14 +826,14 @@ fn motor_runner_protection_debounces_overcurrent() {
 
 #[test]
 fn motor_runner_protection_detects_other_faults() {
-	let mut measurements = nominal_measurements();
+	let mut measurement = nominal_measurement();
 
 	let mut mc = protected_runner(ProtectionParam {
 		voltage_over_fault: Some(30.0),
 		..Default::default()
 	});
-	measurements.bus_voltage_meas = 31.0;
-	mc.set_measurements(measurements);
+	measurement.bus_voltage = 31.0;
+	mc.set_measurement(measurement);
 	mc.update(0.001);
 	assert_eq!(
 		mc.lifecycle(),
@@ -836,8 +844,8 @@ fn motor_runner_protection_detects_other_faults() {
 		voltage_under_fault: Some(20.0),
 		..Default::default()
 	});
-	measurements.bus_voltage_meas = 19.0;
-	mc.set_measurements(measurements);
+	measurement.bus_voltage = 19.0;
+	mc.set_measurement(measurement);
 	mc.update(0.001);
 	assert_eq!(
 		mc.lifecycle(),
@@ -848,9 +856,9 @@ fn motor_runner_protection_detects_other_faults() {
 		temperature_fault: Some(80.0),
 		..Default::default()
 	});
-	measurements.bus_voltage_meas = 24.0;
-	measurements.temperature_meas = 90.0;
-	mc.set_measurements(measurements);
+	measurement.bus_voltage = 24.0;
+	measurement.temperature = 90.0;
+	mc.set_measurement(measurement);
 	mc.update(0.001);
 	assert_eq!(
 		mc.lifecycle(),
@@ -863,10 +871,10 @@ fn motor_runner_protection_detects_other_faults() {
 		stall_time: Some(0.01),
 		..Default::default()
 	});
-	measurements.temperature_meas = 25.0;
-	measurements.current_q_meas = 1.0;
-	measurements.velocity_meas = 0.1;
-	mc.set_measurements(measurements);
+	measurement.temperature = 25.0;
+	measurement.current_q = 1.0;
+	measurement.velocity = 0.1;
+	mc.set_measurement(measurement);
 	mc.update(0.005);
 	assert_eq!(mc.lifecycle(), MotorLifecycle::Run);
 	mc.update(0.005);
@@ -876,20 +884,20 @@ fn motor_runner_protection_detects_other_faults() {
 		max_dt: Some(0.01),
 		..Default::default()
 	});
-	measurements.current_q_meas = 0.0;
-	measurements.velocity_meas = 0.0;
-	mc.set_measurements(measurements);
+	measurement.current_q = 0.0;
+	measurement.velocity = 0.0;
+	mc.set_measurement(measurement);
 	mc.update(0.02);
 	assert_eq!(mc.lifecycle(), MotorLifecycle::Fault(MotorFault::Timeout));
 
 	let mut mc = protected_runner(ProtectionParam::default());
-	measurements.position_meas = f32::NAN;
-	mc.set_measurements(measurements);
+	measurement.position = f32::NAN;
+	mc.set_measurement(measurement);
 	mc.update(0.001);
 	assert_eq!(mc.lifecycle(), MotorLifecycle::Fault(MotorFault::SensorLost));
 
 	let mut mc = protected_runner(ProtectionParam::default());
-	mc.set_measurements(nominal_measurements());
+	mc.set_measurement(nominal_measurement());
 	mc.update(f32::NAN);
 	assert_eq!(mc.lifecycle(), MotorLifecycle::Fault(MotorFault::Numerical));
 }
@@ -897,8 +905,7 @@ fn motor_runner_protection_detects_other_faults() {
 #[test]
 fn motor_runner_set_mode_requires_idle() {
 	let mut mc = MotorRunner::new(MotorRunnerParam {
-		pole_pairs: 4,
-		voltage_power_supply: 24.0,
+		motor: test_motor(4, 24.0),
 		zero_position_angle: 0.0,
 		align_voltage: 0.0,
 		protection: Default::default(),
@@ -932,4 +939,40 @@ fn motor_runner_set_mode_requires_idle() {
 			PosVelCurrCascadeControllerParam::default(),
 		))
 		.is_ok());
+}
+
+#[test]
+fn motor_param_derives_constants_protection_and_limiter() {
+	let motor = test_motor(4, 24.0);
+
+	assert_close(motor.electrical_time_constant(), 1e-3, 1e-9);
+	assert_close(motor.torque_constant(), 1.5 * 4.0 * 0.01, 1e-9);
+	assert_close(motor.back_emf_peak(10.0), 4.0 * 0.01 * 10.0, 1e-9);
+
+	let protection = motor.protection_param();
+	assert_eq!(protection.current_warning, Some(motor.rated_current));
+	assert_eq!(protection.current_fault, Some(motor.max_current));
+	assert_eq!(protection.voltage_over_warning, Some(motor.max_bus_voltage));
+	assert_eq!(protection.voltage_under_warning, Some(motor.min_bus_voltage));
+	assert_eq!(protection.temperature_fault, Some(motor.max_temperature));
+	assert_eq!(
+		protection.temperature_warning,
+		Some(motor.max_temperature - 10.0)
+	);
+
+	let limiter = motor.output_limiter();
+	assert_eq!(limiter.max_current, Some(motor.max_current));
+	assert_eq!(limiter.max_torque_current, Some(motor.max_current));
+	assert_eq!(limiter.max_velocity, Some(motor.max_velocity));
+
+	let mc = MotorRunner::new(MotorRunnerParam {
+		motor,
+		zero_position_angle: 0.0,
+		align_voltage: 0.0,
+		protection: motor.protection_param(),
+		voltage_slew_rate: None,
+		mode: MotorRunnerModeParam::OpenLoopVelocity,
+	});
+	assert_eq!(mc.motor_param(), motor);
+	assert_close(mc.bus_voltage(), motor.nominal_bus_voltage, 1e-6);
 }

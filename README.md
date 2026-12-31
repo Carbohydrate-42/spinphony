@@ -15,6 +15,7 @@ Spinphony is designed for bare-metal embedded targets: no heap allocation, `f32`
 - **FOC core** — Clarke / Park transforms and their inverses, angle wrapping utilities, dq current measurement
 - **Modulation** — SPWM, SVPWM (classic sector method and Min-Max zero-sequence injection), with voltage limiting, runtime bus-voltage compensation and DC-bus bias output ready for PWM duty cycles
 - **Cascade control** — position → velocity → dual-axis `id` / `iq` current loops built on PID controllers with output limiting and integral anti-windup
+- **Motor / board parameter model** — `MotorParam` centralizes pole pairs, Rs / Ls, permanent-magnet flux linkage, rated limits and the bus-voltage window, with electrical time-constant / torque-constant / back-EMF estimates and derivation of default protection thresholds and triple-loop output limits
 - **Control modes** — position / velocity / current closed loop, velocity open loop, and sensorless velocity control with V/F launch and a smooth open-loop → closed-loop transition
 - **Protection & warnings** — overcurrent, over/under-voltage, over-temperature, stall, timeout and sensor-loss/numerical checks, with non-fatal `MotorWarning` telemetry and latching `MotorFault` protection (thresholds, debounce and hysteresis)
 - **Sensorless observers** — sliding-mode back-EMF observer + PLL angle observer, plus an angular velocity calculator
@@ -37,8 +38,8 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 |---|---|
 | `math` | `CoordinateTransform` (Clarke / Park transforms), `Angle` wrapping and mechanical-to-electrical angle helpers, `Modulator` — SPWM / SVPWM, voltage limiting, DC-bus bias |
 | `control` | `PosVelCurrCascadeController`, `PIDController`, `OpenLoopVelocity`, `SensorlessVelocity`, `VoltageFrequencyLauncher`, `VoltageFrequencyLauncherSensorlessVelocity` |
-| `motor_runner` | Core `MotorRunner` runtime: per-mode dispatch, lifecycle-driven output and modulation |
-| `domain` | Domain model types: `Command` / `Measurements` / `Telemetry`, `MotorLifecycleControl` / `MotorLifecycle` / `MotorControlMode` / `MotorTransitionError`, `MotorRunnerParam` and `ProtectionMonitor` / `ProtectionParam` / `MotorFault` / `MotorWarningSet` |
+| `motor_runner` | `MotorRunner`, `MotorRunnerParam` / `MotorRunnerModeParam` / `MotorRunnerState`, `MotorControlMode` — runtime dispatch, lifecycle-driven output and modulation |
+| `domain` | Domain model types: `Command` / `Measurement` / `Telemetry`, `MotorParam` (motor / board parameters), `MotorLifecycleControl` / `MotorLifecycle` / `MotorTransitionError`, and `ProtectionMonitor` / `ProtectionParam` / `MotorFault` / `MotorWarningSet` |
 | `observer` | `AngleObserver` (SMO + PLL), `SlidingModeBackEmfObserver`, `PhaseLockLoopAngleObserver`, `AngularVelocityCalculator` |
 | `filter` | `LowPass1Pole`, `RateLimiter` |
 | `core` | `ResetableSystem` trait (alias `System`), `FrequencyDivider`, `ExecutionLimiter` |
@@ -49,28 +50,40 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 ## Quick Start
 
 ```rust
-use spinphony::domain::{
-    Command, Measurements, MotorLifecycleControl, MotorRunnerModeParam, MotorRunnerParam,
-};
+use spinphony::domain::{Command, Measurement, MotorLifecycleControl, MotorParam};
 use spinphony::core::system::System;
-use spinphony::motor_runner::MotorRunner;
+use spinphony::motor_runner::{MotorRunner, MotorRunnerModeParam, MotorRunnerParam};
 use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerParam;
 use spinphony::control::pid_controller::PIDControllerParam;
 
-// 1. Configure global params and the current mode
-let param = MotorRunnerParam {
+// 1. Motor / board parameters: Rs, Ls, flux linkage, rated limits, temperature and bus-voltage window
+let motor_param = MotorParam {
     pole_pairs: 7,
-    voltage_power_supply: 24.0, // Vbus
+    rs: 8.25,               // Ω
+    ls: 4.256e-3,           // H (assume Ld = Lq)
+    flux_linkage: 0.004,    // Wb
+    rated_current: 1.5,     // A
+    max_current: 3.0,       // A
+    max_velocity: 300.0,    // rad/s
+    max_temperature: 80.0,  // °C
+    nominal_bus_voltage: 24.0, // V
+    min_bus_voltage: 20.0,  // V
+    max_bus_voltage: 28.0,  // V
+};
+
+// 2. Configure global params and the current mode
+let param = MotorRunnerParam {
+    motor: motor_param,
     zero_position_angle: 0.0,
     align_voltage: 2.4,
-    protection: Default::default(),
+    protection: motor_param.protection_param(), // individual thresholds can still be overridden
     voltage_slew_rate: Some(200.0), // V/s，dq 电压变化率上限（slew rate / 压摆率）
     mode: MotorRunnerModeParam::Velocity(PosVelCurrCascadeControllerParam {
         current_d_loop_pid_param: PIDControllerParam { /* kp, ki, kd, limits .. */ ..Default::default() },
         current_q_loop_pid_param: PIDControllerParam { /* kp, ki, kd, limits .. */ ..Default::default() },
         velocity_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
         position_loop_pid_param: PIDControllerParam { /* .. */ ..Default::default() },
-        output_limiter: Default::default(), // max_torque_current / max_current / max_velocity / max_position_error
+        output_limiter: motor_param.output_limiter(), // max_torque_current / max_current / max_velocity / max_position_error
         loop_dividers: Default::default(),
     }),
 };
@@ -84,13 +97,13 @@ let _ = motor.start();
 // 2. In your control loop (e.g. a PWM-period interrupt):
 loop {
     motor.set_command(Command::for_velocity(10.0)); // rad/s
-    motor.set_measurements(Measurements {
-        position_meas: read_encoder(),      // rad
-        velocity_meas: estimate_velocity(), // rad/s
-        current_d_meas: 0.0,               // A (id)
-        current_q_meas: read_phase_current(), // A (iq)
-        bus_voltage_meas: 24.0,             // V
-        temperature_meas: 25.0,             // °C
+    motor.set_measurement(Measurement {
+        position: read_encoder(),       // rad
+        velocity: estimate_velocity(), // rad/s
+        current_d: 0.0,                // A (id)
+        current_q: read_phase_current(), // A (iq)
+        bus_voltage: 24.0,             // V
+        temperature: 25.0,             // °C
     });
 
     motor.update(dt);
@@ -152,7 +165,7 @@ stateDiagram-v2
 
 - `Idle` — control update disabled; outputs the zero voltage vector (`vbus / 2` on all phases).
 - `Align` — outputs the fixed d-axis voltage `align_voltage`; update `zero_position_angle` while the rotor is aligned.
-- `Run` — executes the active control mode using `Command` and `Measurements`.
+- `Run` — executes the active control mode using `Command` and `Measurement`.
 - `Fault(MotorFault)` — the fault reason is carried by the enum variant; outputs the zero voltage vector and rejects `start()` / `align()` with `MotorTransitionError::FaultActive` until `clear_fault()`.
 - `stop()` moves non-Fault states back to `Idle` and resets the active controller's dynamic state; from `Fault` it only keeps the safe output and does not clear the fault. `voltage_slew_rate` optionally limits the dq voltage rate of change (slew rate / 压摆率) so start / mode switch ramps from the safe output instead of stepping.
 - `align()`, `start()` and `clear_fault()` return `Result<(), MotorTransitionError>`; illegal transitions return `Err(MotorTransitionError::InvalidState)`.
@@ -179,22 +192,22 @@ Spinphony is still far from a production-grade FOC stack. Compared with mature m
 
 - [x] Basic motor plant simulator (SPMSM + BLDC) and closed-loop regression tests — see `tests/motor_plant` and `tests/closed_loop.rs` (intended as control-logic regression tests, not hardware-level fidelity)
 - [x] `MotorRunner` lifecycle state machine: `Idle / Align / Run / Fault` — basic transitions implemented
-- [x] Separate `Command`, `Measurements` and `Telemetry` types
+- [x] Separate `Command`, `Measurement` and `Telemetry` types
 - [x] Fault detection and protection baseline: overcurrent, over/under-voltage, over-temperature, stall, sensor loss, timeout, NaN/Inf guards, warnings vs faults, debounce and hysteresis
 - [x] Mode-transition safety baseline: `set_mode()` only in `Idle`, explicit `stop() → set_mode() → start()` sequence, `Result`-based transition errors
 - [x] Bumpless mode-transfer baseline: dq voltage slew-rate limit (`voltage_slew_rate`), active controller state reset on stop/fault-clear, smooth ramp from safe output to target voltage
 - [x] True dual-axis `id` / `iq` current control (separate d/q current PIDs with `ud` / `uq` output)
 - [x] Unified torque / current / velocity / position limiting (`TripleLoopOutputLimiter`: q-axis torque-current limit, dq current vector limit, velocity limit and position-error limit)
-- [x] Bus-voltage measurement and compensation (`Measurements::bus_voltage_meas` updates the modulator's `vbus` each cycle; invalid / non-positive measurements are ignored so the last valid / nominal value remains)
+- [x] Bus-voltage measurement and compensation (`Measurement::bus_voltage` updates the modulator's `vbus` each cycle; invalid / non-positive measurements are ignored so the last valid / nominal value remains)
 
-P0 foundation items are complete. Next recommended order: P1 unified motor / board parameter model.
+P0 foundation items are complete, and the P1 unified motor / board parameter model is done too. Next recommended: calibration and commissioning.
 
 > The simulation tests are intended as control-logic regression only (coordinate sign, loop polarity, closed-loop convergence). Hardware-level fidelity (parameter mismatch, sensor non-idealities, bus ripple, dead time, FFT / waveform analysis, etc.) is not modelled further in this repo and is delegated to the MATLAB/Simulink co-simulation listed under P3.
 
 ### P1 — Core control capability
 
 - [ ] Calibration and commissioning: encoder zero-offset auto-calibration, current offset / phase-order detection, Rs / Ls / flux identification
-- [ ] Unified motor / board parameter model (Rs, Ls, flux, rated limits, temperature)
+- [x] Unified motor / board parameter model (Rs, Ls, flux, rated limits, temperature) — `MotorParam`, with electrical / torque constant and back-EMF estimates plus derived default protection thresholds and output limits
 - [ ] Field-weakening control and voltage-limit strategies
 - [ ] MTPA (maximum torque per ampere)
 - [ ] Trajectory generation: velocity ramps, trapezoidal / S-curve profiles

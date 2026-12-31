@@ -1,5 +1,6 @@
 use embassy_stm32::timer::complementary_pwm::ComplementaryPwm;
 use embassy_stm32::timer::Channel;
+use spinphony::domain::MotorParam;
 
 pub struct PmsmMotor42JSF840AS10008<'a, TIM: embassy_stm32::timer::AdvancedInstance4Channel> {
 	// three couple of complementary pwm
@@ -39,6 +40,23 @@ impl<'a, TIM: embassy_stm32::timer::AdvancedInstance4Channel> PmsmMotor42JSF840A
 
 			r_s: 0.59,
 			l_s: 0.66e-3,
+		}
+	}
+
+	/// 转化为 `MotorParam`。磁链与额定限值为示例估计值，实际请以实测 / 辨识为准。
+	pub fn motor_param(&self) -> MotorParam {
+		MotorParam {
+			pole_pairs: self.pole_pairs,
+			rs: self.r_s,
+			ls: self.l_s,
+			flux_linkage: 0.01,
+			rated_current: 2.0,
+			max_current: 4.0,
+			max_velocity: 300.0,
+			max_temperature: 80.0,
+			nominal_bus_voltage: self.voltage_power_supply,
+			min_bus_voltage: 20.0,
+			max_bus_voltage: 28.0,
 		}
 	}
 

@@ -2,8 +2,7 @@ use crate::driver::bldc_motor_2208::BldcMotor2208;
 use crate::music::melody_player::MelodyPlayer;
 use crate::music::music_note::Note;
 use crate::music::oscillator::{OscInput, OscParam, Oscillator};
-use spinphony::domain::{MotorRunnerModeParam, MotorRunnerParam};
-use spinphony::motor_runner::MotorRunner;
+use spinphony::motor_runner::{MotorRunner, MotorRunnerModeParam, MotorRunnerParam};
 use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerParam;
 use spinphony::core::system::System;
 use spinphony::core::frequency_divider::FrequencyDivider;
@@ -24,8 +23,7 @@ pub async fn motor_audio_task(
 	// part 1. foc-controller init
 	let foc_controller = MotorRunner::new(
 		MotorRunnerParam {
-			pole_pairs: bldc_motor.pole_pairs,
-			voltage_power_supply: bldc_motor.voltage_power_supply,
+			motor: bldc_motor.motor_param(),
 			zero_position_angle: 0.0,
 			align_voltage: 0.0,
 			protection: Default::default(),

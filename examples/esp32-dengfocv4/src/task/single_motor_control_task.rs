@@ -1,10 +1,8 @@
 use crate::driver::angle_encoder_as5600::AngleEncoderAs5600;
 use crate::driver::bldc_motor_2208::BldcMotor2208;
 use crate::driver::two_shunt_current_sensor_ina240a2::TwoShuntCurrentSensorIna240a2;
-use spinphony::domain::{
-	Command, Measurements, MotorLifecycleControl, MotorRunnerModeParam, MotorRunnerParam,
-};
-use spinphony::motor_runner::MotorRunner;
+use spinphony::domain::{Command, Measurement, MotorLifecycleControl};
+use spinphony::motor_runner::{MotorRunner, MotorRunnerModeParam, MotorRunnerParam};
 use spinphony::core::system::System;
 use spinphony::core::frequency_divider::FrequencyDivider;
 use spinphony::filter::low_pass_1_pole::LowPass1PoleParam;
@@ -39,8 +37,7 @@ pub async fn motor_0_control_task(
 	// part 2. foc-controller init
 	let mut foc_controller = MotorRunner::new(
 		MotorRunnerParam {
-			pole_pairs: bldc_motor.pole_pairs,
-			voltage_power_supply: bldc_motor.voltage_power_supply,
+			motor: bldc_motor.motor_param(),
 			zero_position_angle: 0.0,
 			align_voltage: 0.0,
 			protection: Default::default(),
@@ -116,13 +113,13 @@ pub async fn motor_0_control_task(
 			torque_ref,
 			TARGET_VEL_RAD_S,
 		));
-		foc_controller.set_measurements(Measurements {
-			position_meas,
-			velocity_meas,
-			current_d_meas: id_meas,
-			current_q_meas: iq_meas,
-			bus_voltage_meas: bldc_motor.voltage_power_supply,
-			temperature_meas: 0.0,
+		foc_controller.set_measurement(Measurement {
+			position: position_meas,
+			velocity: velocity_meas,
+			current_d: id_meas,
+			current_q: iq_meas,
+			bus_voltage: bldc_motor.voltage_power_supply,
+			temperature: 0.0,
 		});
 		foc_controller.update(dt);
 		let (

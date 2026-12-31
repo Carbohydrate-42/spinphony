@@ -1,150 +1,93 @@
-use crate::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerParam;
-use crate::control::voltage_frequency_launcher_sensorless_velocity::VoltageFrequencyLauncherSensorlessVelocityParam;
-use crate::domain::lifecycle::MotorLifecycle;
-use crate::domain::protection::{MotorFault, MotorWarningSet, ProtectionParam};
+//! 电机与板级参数模型。
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MotorControlMode {
-	Position,
-	Velocity,
-	Current,
+use crate::control::pos_vel_curr_cascade_controller::TripleLoopOutputLimiter;
+use crate::domain::protection::ProtectionParam;
 
-	OpenLoopVelocity,
-
-	VoltageFrequencyLauncherSensorlessVelocity,
-}
-
-/// 控制目标命令，与传感器反馈分离。
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Command {
-	pub position_ref: f32,
-	pub velocity_ref: f32,
-	/// d 轴电流参考 /A（通常为 0，弱磁时为负值）
-	pub current_d_ref: f32,
-	/// q 轴电流参考 /A（转矩电流）
-	pub current_q_ref: f32,
-	/// 开环速度等模式使用的电压参考（当前 `OpenLoopVelocity` 将其作为电压参考）
-	pub torque_ref: f32,
-}
-
-impl Command {
-	pub fn for_position(position_ref: f32) -> Self {
-		Self {
-			position_ref,
-			..Self::default()
-		}
-	}
-
-	pub fn for_velocity(velocity_ref: f32) -> Self {
-		Self {
-			velocity_ref,
-			..Self::default()
-		}
-	}
-
-	/// 仅给定 q 轴电流参考（d 轴电流参考为 0）。
-	pub fn for_current(current_q_ref: f32) -> Self {
-		Self {
-			current_q_ref,
-			..Self::default()
-		}
-	}
-
-	/// 同时给定 d 轴和 q 轴电流参考。
-	pub fn for_current_dq(current_d_ref: f32, current_q_ref: f32) -> Self {
-		Self {
-			current_d_ref,
-			current_q_ref,
-			..Self::default()
-		}
-	}
-
-	pub fn for_open_loop_velocity(torque_ref: f32, velocity_ref: f32) -> Self {
-		Self {
-			torque_ref,
-			velocity_ref,
-			..Self::default()
-		}
-	}
-}
-
-/// 传感器反馈测量值，与命令分离。
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Measurements {
-	/// 机械角 /rad
-	pub position_meas: f32,
-	/// 机械角速度 /(rad/s)
-	pub velocity_meas: f32,
-	/// d 轴电流 /A
-	pub current_d_meas: f32,
-	/// q 轴电流 /A
-	pub current_q_meas: f32,
-	/// 母线电压 /V
-	pub bus_voltage_meas: f32,
-	/// 温度 /°C
-	pub temperature_meas: f32,
-}
-
-/// 运行时可观测的遥测快照。
+/// 电机 / 板级参数模型。
+///
+/// 把电机本体（极对数、Rs、Ls、永磁体磁链）、额定限值与板级母线电压窗口集中在一处，
+/// 供控制、保护与输出限幅共用，避免各处重复填写同一批物理量。
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Telemetry {
-	pub lifecycle: MotorLifecycle,
-	pub mode: MotorControlMode,
-	pub warnings: MotorWarningSet,
-	/// (ud, uq, theta_e) /V, V, rad
-	pub park_result: (f32, f32, f32),
-	pub triple_phase_voltage: (f32, f32, f32),
-	pub triple_phase_voltage_with_vbus_bias: (f32, f32, f32),
+pub struct MotorParam {
+	/// 极对数 p
+	pub pole_pairs: u8,
+
+	/// 单相定子电阻 Rs /Ω
+	pub rs: f32,
+	/// 单相定子电感 Ls /H（假设 Ld = Lq）
+	pub ls: f32,
+	/// 永磁体磁链 ψf /Wb
+	pub flux_linkage: f32,
+
+	/// 额定相电流 /A，默认作为过流告警阈值
+	pub rated_current: f32,
+	/// 最大相电流 /A，默认作为过流故障阈值与 dq 电流限幅
+	pub max_current: f32,
+	/// 最大机械角速度 /(rad/s)，默认作为速度限幅
+	pub max_velocity: f32,
+	/// 最高允许温度 /°C，默认作为过温故障阈值
+	pub max_temperature: f32,
+
+	/// 标称母线电压 /V，调制器初始基准
+	pub nominal_bus_voltage: f32,
+	/// 最低母线电压 /V，默认作为欠压告警阈值
+	pub min_bus_voltage: f32,
+	/// 最高母线电压 /V，默认作为过压告警阈值
+	pub max_bus_voltage: f32,
 }
 
-impl Telemetry {
-	/// 当前故障原因；正常状态下为 `None`。
-	pub fn fault(&self) -> Option<MotorFault> {
-		match self.lifecycle {
-			MotorLifecycle::Fault(fault) => Some(fault),
-			_ => None,
+impl MotorParam {
+	/// 电气时间常数 τ = Ls / Rs /s；`Rs <= 0` 时返回 0
+	pub fn electrical_time_constant(&self) -> f32 {
+		if self.rs > 0.0 {
+			self.ls / self.rs
+		} else {
+			0.0
 		}
 	}
-}
 
-/// 控制模式及其专属参数：只需为当前模式提供参数
-pub enum MotorRunnerModeParam {
-	Position(PosVelCurrCascadeControllerParam),
-	Velocity(PosVelCurrCascadeControllerParam),
-	Current(PosVelCurrCascadeControllerParam),
-	OpenLoopVelocity,
-	VoltageFrequencyLauncherSensorlessVelocity(
-		VoltageFrequencyLauncherSensorlessVelocityParam,
-	),
-}
+	/// 转矩常数 Kt = 1.5 · p · ψf /(N·m/A)（表贴式 SPMSM）
+	pub fn torque_constant(&self) -> f32 {
+		1.5 * self.pole_pairs as f32 * self.flux_linkage
+	}
 
-pub struct MotorRunnerParam {
-	pub pole_pairs: u8,
-	pub voltage_power_supply: f32,
+	/// 机械角速度 `velocity` 下的相反电动势峰值 E = p · ψf · ωm /V
+	pub fn back_emf_peak(&self, velocity: f32) -> f32 {
+		self.pole_pairs as f32 * self.flux_linkage * velocity
+	}
 
-	/// mechanical angle /rad
-	pub zero_position_angle: f32,
+	/// 由电机 / 板级参数派生默认保护阈值。
+	///
+	/// - 电流：`rated_current` 告警、`max_current` 故障
+	/// - 母线电压：`min_bus_voltage` / `max_bus_voltage` 告警，故障阈值为 0.9× / 1.1×
+	/// - 温度：`max_temperature - 10` 告警、`max_temperature` 故障
+	///
+	/// 其余保护项（堵转、去抖、最大周期等）使用 `ProtectionParam::default()`，
+	/// 需要时可在返回值上继续覆盖字段。
+	pub fn protection_param(&self) -> ProtectionParam {
+		ProtectionParam {
+			current_warning: Some(self.rated_current),
+			current_fault: Some(self.max_current),
+			voltage_over_warning: Some(self.max_bus_voltage),
+			voltage_over_fault: Some(self.max_bus_voltage * 1.1),
+			voltage_under_warning: Some(self.min_bus_voltage),
+			voltage_under_fault: Some(self.min_bus_voltage * 0.9),
+			temperature_warning: Some(self.max_temperature - 10.0),
+			temperature_fault: Some(self.max_temperature),
+			..ProtectionParam::default()
+		}
+	}
 
-	/// Align 状态输出到 d 轴的固定电压 /V
-	pub align_voltage: f32,
-
-	/// 保护阈值与去抖配置
-	pub protection: ProtectionParam,
-
-	/// dq 电压输出变化率限制 /(V/s)，即 slew rate（压摆率 / 电压变化率）。
-	/// `None` 或 `<= 0` 表示关闭限幅。
-	/// 开启后启动 / 模式切换时电压从当前输出平滑过渡到控制目标，避免阶跃冲击。
-	pub voltage_slew_rate: Option<f32>,
-
-	/// 当前控制模式及其专属参数
-	pub mode: MotorRunnerModeParam,
-}
-
-pub struct MotorRunnerState {
-	/// (ua, ub, uc)
-	pub(crate) triple_phase_voltage_with_vbus_bias: (f32, f32, f32),
-	pub triple_phase_voltage: (f32, f32, f32),
-
-	/// (ud, uq, theta)
-	pub park_result: (f32, f32, f32),
+	/// 由电机 / 板级参数派生默认三环输出限幅。
+	///
+	/// `max_torque_current` 与 `max_current` 均取 `MotorParam::max_current`，
+	/// 速度限幅取 `MotorParam::max_velocity`，位置误差限幅不设默认值。
+	pub fn output_limiter(&self) -> TripleLoopOutputLimiter {
+		TripleLoopOutputLimiter {
+			max_torque_current: Some(self.max_current),
+			max_current: Some(self.max_current),
+			max_velocity: Some(self.max_velocity),
+			max_position_error: None,
+		}
+	}
 }
