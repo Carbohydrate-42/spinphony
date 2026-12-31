@@ -8,12 +8,13 @@ use spinphony::control::pos_vel_curr_cascade_controller::{
 use spinphony::control::open_loop_velocity::{
 	OpenLoopVelocity, OpenLoopVelocityInput, OpenLoopVelocityParam,
 };
-use spinphony::control::sensorless_velocity::{
-	SensorlessVelocity, SensorlessVelocityInput, SensorlessVelocityParam,
-	SensorlessVelocityState,
-};
 use spinphony::control::voltage_frequency_launcher::{
 	VoltageFrequencyLauncher, VoltageFrequencyLauncherParam,
+};
+use spinphony::control::voltage_frequency_launcher_sensorless_velocity::{
+	SensorlessVelocityParam, SensorlessVelocityState, VoltageFrequencyLauncherSensorlessVelocity,
+	VoltageFrequencyLauncherSensorlessVelocityInput,
+	VoltageFrequencyLauncherSensorlessVelocityParam,
 };
 use spinphony::core::system::System;
 use spinphony::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
@@ -327,27 +328,36 @@ fn open_loop_velocity_integrates_electrical_angle() {
 	assert_close(out.theta, 2.0, 1e-5);
 }
 
+fn sensorless_velocity_controller() -> VoltageFrequencyLauncherSensorlessVelocity {
+	VoltageFrequencyLauncherSensorlessVelocity::new(
+		4,
+		VoltageFrequencyLauncherSensorlessVelocityParam {
+			cascade_controller_param: Default::default(),
+			voltage_frequency_launcher_param: VoltageFrequencyLauncherParam {
+				velocity_start: 0.0,
+				velocity_end: 0.0,
+				ramp_time: 0.0,
+				v_f_ratio: 0.0,
+			},
+			sensorless_velocity_param: SensorlessVelocityParam {
+				theta_err_limit: 0.05,
+				uq_err_limit: 0.005,
+				blend_time: 0.1,
+			},
+		},
+	)
+}
+
 #[test]
 fn sensorless_velocity_enters_closed_loop() {
-	let mut sensorless = SensorlessVelocity::new(
-		4,
-		VoltageFrequencyLauncherParam {
-			velocity_start: 0.0,
-			velocity_end: 0.0,
-			ramp_time: 0.0,
-			v_f_ratio: 0.0,
-		},
-		SensorlessVelocityParam {
-			theta_err_limit: 0.05,
-			uq_err_limit: 0.005,
-			blend_time: 0.1,
-		},
-	);
+	let mut sensorless = sensorless_velocity_controller();
 
-	sensorless.set_input(SensorlessVelocityInput {
+	sensorless.set_input(VoltageFrequencyLauncherSensorlessVelocityInput {
 		position_meas: 0.0,
 		velocity_ref: 0.0,
-		uq_closed_loop: 0.0,
+		velocity_meas: 0.0,
+		current_d_meas: 0.0,
+		current_q_meas: 0.0,
 	});
 	sensorless.update(0.01);
 	assert_eq!(sensorless.output().state, SensorlessVelocityState::Transition);
@@ -507,25 +517,14 @@ fn pid_reset_clears_integral_and_derivative_state() {
 
 #[test]
 fn sensorless_velocity_reset_returns_to_open_loop() {
-	let mut sensorless = SensorlessVelocity::new(
-		4,
-		VoltageFrequencyLauncherParam {
-			velocity_start: 0.0,
-			velocity_end: 0.0,
-			ramp_time: 0.0,
-			v_f_ratio: 0.0,
-		},
-		SensorlessVelocityParam {
-			theta_err_limit: 0.05,
-			uq_err_limit: 0.005,
-			blend_time: 0.1,
-		},
-	);
+	let mut sensorless = sensorless_velocity_controller();
 
-	sensorless.set_input(SensorlessVelocityInput {
+	sensorless.set_input(VoltageFrequencyLauncherSensorlessVelocityInput {
 		position_meas: 0.0,
 		velocity_ref: 0.0,
-		uq_closed_loop: 0.0,
+		velocity_meas: 0.0,
+		current_d_meas: 0.0,
+		current_q_meas: 0.0,
 	});
 	sensorless.update(0.01);
 	assert_eq!(sensorless.output().state, SensorlessVelocityState::Transition);

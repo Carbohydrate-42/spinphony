@@ -37,7 +37,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 | Module | Contents |
 |---|---|
 | `math` | `CoordinateTransform` (Clarke / Park transforms), `Angle` wrapping and mechanical-to-electrical angle helpers, `Modulator` — SPWM / SVPWM, voltage limiting, DC-bus bias |
-| `control` | `PosVelCurrCascadeController`, `PIDController`, `OpenLoopVelocity`, `SensorlessVelocity`, `VoltageFrequencyLauncher`, `VoltageFrequencyLauncherSensorlessVelocity` |
+| `control` | `PosVelCurrCascadeController`, `PIDController`, `OpenLoopVelocity`, `VoltageFrequencyLauncher`, `VoltageFrequencyLauncherSensorlessVelocity` |
 | `motor_runner` | `MotorRunner`, `MotorRunnerParam` / `MotorRunnerModeParam` / `MotorRunnerState`, `MotorControlMode` — runtime dispatch, lifecycle-driven output and modulation |
 | `domain` | Domain model types: `Command` / `Measurement` / `Telemetry`, `MotorParam` (motor / board parameters), `MotorLifecycleControl` / `MotorLifecycle` / `MotorTransitionError`, and `ProtectionMonitor` / `ProtectionParam` / `MotorFault` / `MotorWarningSet` |
 | `observer` | `AngleObserver` (SMO + PLL), `SlidingModeBackEmfObserver`, `PhaseLockLoopAngleObserver`, `AngularVelocityCalculator` |
@@ -126,7 +126,7 @@ loop {
 | `Velocity` | Velocity → current cascade, closed loop with encoder |
 | `Current` | Dual-axis `id` / `iq` current (torque) loop |
 | `OpenLoopVelocity` | Open-loop velocity control (no feedback) |
-| `VoltageFrequencyLauncherSensorlessVelocity` | V/F launch → SMO + PLL closed loop, with smooth transition |
+| `VoltageFrequencyLauncherSensorlessVelocity` | V/F launch (reusing `OpenLoopVelocity`) → cascade velocity closed loop with observer angle, smooth transition |
 
 ### About d/q Axes
 

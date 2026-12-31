@@ -37,7 +37,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 | 模块 | 内容 |
 |---|---|
 | `math` | `CoordinateTransform`（Clarke / Park 变换）、`Angle` 角度归一化与机械角转电角度工具、`Modulator` —— SPWM / SVPWM、电压限幅、母线偏置 |
-| `control` | `PosVelCurrCascadeController`、`PIDController`、`OpenLoopVelocity`、`SensorlessVelocity`、`VoltageFrequencyLauncher`、`VoltageFrequencyLauncherSensorlessVelocity` |
+| `control` | `PosVelCurrCascadeController`、`PIDController`、`OpenLoopVelocity`、`VoltageFrequencyLauncher`、`VoltageFrequencyLauncherSensorlessVelocity` |
 | `motor_runner` | `MotorRunner`、`MotorRunnerParam` / `MotorRunnerModeParam` / `MotorRunnerState`、`MotorControlMode` —— 运行时：按模式分发、根据生命周期输出和调制 |
 | `domain` | 领域模型：`Command` / `Measurement` / `Telemetry`、`MotorParam`（电机 / 板级参数）、`MotorLifecycleControl` / `MotorLifecycle` / `MotorTransitionError`，以及 `ProtectionMonitor` / `ProtectionParam` / `MotorFault` / `MotorWarningSet` |
 | `observer` | `AngleObserver` (SMO + PLL)、`SlidingModeBackEmfObserver`、`PhaseLockLoopAngleObserver`、`AngularVelocityCalculator` |
@@ -126,7 +126,7 @@ loop {
 | `Velocity` | 速度 → 电流双环级联，编码器闭环 |
 | `Current` | `id` / `iq` 双轴电流（转矩）环 |
 | `OpenLoopVelocity` | 速度开环控制（无反馈） |
-| `VoltageFrequencyLauncherSensorlessVelocity` | V/F 启动 → SMO + PLL 无感闭环，平滑切换 |
+| `VoltageFrequencyLauncherSensorlessVelocity` | V/F 启动（复用 `OpenLoopVelocity`）→ 级联速度闭环 + 观测器角度，平滑过渡 |
 
 ### d/q 轴说明
 

@@ -196,23 +196,6 @@ impl PosVelCurrCascadeControllerInput {
 		}
 	}
 
-	pub fn for_sensorless_velocity(
-		velocity_ref: f32,
-		position_meas: f32,
-		velocity_meas: f32,
-		current_d_meas: f32,
-		current_q_meas: f32,
-	) -> Self {
-		Self {
-			position_meas,
-			velocity_ref,
-			velocity_meas,
-			current_d_meas,
-			current_q_meas,
-			..Default::default()
-		}
-	}
-
 	pub fn for_current(
 		current_d_ref: f32,
 		current_q_ref: f32,

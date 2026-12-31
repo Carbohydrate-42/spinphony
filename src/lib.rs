@@ -8,8 +8,8 @@ pub mod math;
 pub mod motor_runner;
 pub mod observer;
 
-pub use control::sensorless_velocity::{SensorlessVelocityParam, SensorlessVelocityState};
 pub use control::voltage_frequency_launcher_sensorless_velocity::{
+	SensorlessVelocityParam, SensorlessVelocityState,
 	VoltageFrequencyLauncherSensorlessVelocity,
 	VoltageFrequencyLauncherSensorlessVelocityInput,
 	VoltageFrequencyLauncherSensorlessVelocityOutput,
