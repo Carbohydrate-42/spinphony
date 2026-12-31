@@ -1,4 +1,4 @@
-use crate::core::system::ResetableSystem;
+use crate::core::system::{ResetableSystem, System};
 use crate::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
 use crate::math::angle::Angle;
 
@@ -29,7 +29,7 @@ impl AngularVelocityCalculator {
 	}
 }
 
-impl ResetableSystem for AngularVelocityCalculator {
+impl System for AngularVelocityCalculator {
 	type Param = AngularVelocityCalculatorParam;
 	type State = AngularVelocityCalculatorState;
 	type Input = f32;
@@ -73,6 +73,9 @@ impl ResetableSystem for AngularVelocityCalculator {
 		self.state.angular_velocity
 	}
 
+}
+
+impl ResetableSystem for AngularVelocityCalculator {
 	fn reset(&mut self) {
 		self.input = 0.0;
 		self.state.angle_prev = 0.0;

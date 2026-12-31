@@ -1,5 +1,5 @@
 use crate::control::pid_controller::{PIDController, PIDControllerParam};
-use crate::core::system::ResetableSystem;
+use crate::core::system::{ResetableSystem, System};
 use crate::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
 use crate::math::angle::Angle;
 use crate::math::transforms::CoordinateTransform;
@@ -33,7 +33,7 @@ pub struct PhaseLockLoopAngleObserver {
 	pid_controller: PIDController,
 }
 
-impl ResetableSystem for PhaseLockLoopAngleObserver {
+impl System for PhaseLockLoopAngleObserver {
 	type Param = PhaseLockLoopAngleObserverParam;
 	type State = PhaseLockLoopAngleObserverState;
 	type Input = PhaseLockLoopAngleObserverInput;
@@ -117,6 +117,9 @@ impl ResetableSystem for PhaseLockLoopAngleObserver {
 		}
 	}
 
+}
+
+impl ResetableSystem for PhaseLockLoopAngleObserver {
 	fn reset(&mut self) {
 		self.input = PhaseLockLoopAngleObserverInput {
 			e_alpha: 0.0,

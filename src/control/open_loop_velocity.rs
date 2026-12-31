@@ -1,4 +1,4 @@
-use crate::core::system::ResetableSystem;
+use crate::core::system::{ResetableSystem, System};
 use crate::math::angle::Angle;
 
 #[derive(Debug, Clone, Copy)]
@@ -31,7 +31,7 @@ pub struct OpenLoopVelocity {
 	state: OpenLoopVelocityState,
 }
 
-impl ResetableSystem for OpenLoopVelocity {
+impl System for OpenLoopVelocity {
 	type Param = OpenLoopVelocityParam;
 	type State = OpenLoopVelocityState;
 	type Input = OpenLoopVelocityInput;
@@ -65,6 +65,9 @@ impl ResetableSystem for OpenLoopVelocity {
 		}
 	}
 
+}
+
+impl ResetableSystem for OpenLoopVelocity {
 	fn reset(&mut self) {
 		self.input = OpenLoopVelocityInput {
 			velocity_ref: 0.0,

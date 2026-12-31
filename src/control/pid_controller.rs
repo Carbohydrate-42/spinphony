@@ -1,4 +1,4 @@
-use crate::core::system::ResetableSystem;
+use crate::core::system::{ResetableSystem, System};
 
 #[derive(Debug, Clone, Copy)]
 pub struct PIDControllerParam {
@@ -80,7 +80,7 @@ impl PIDController {
 
 }
 
-impl ResetableSystem for PIDController {
+impl System for PIDController {
 	type Param = PIDControllerParam;
 	type State = PIDControllerState;
 	type Input = f32;
@@ -137,6 +137,9 @@ impl ResetableSystem for PIDController {
 		self.state.output
 	}
 
+}
+
+impl ResetableSystem for PIDController {
 	fn reset(&mut self) {
 		self.input = 0.0;
 		self.state.integral = 0.0;

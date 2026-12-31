@@ -22,7 +22,7 @@ use crate::control::open_loop_velocity::{
 use crate::control::voltage_frequency_launcher::{
     VoltageFrequencyLauncher, VoltageFrequencyLauncherParam,
 };
-use crate::core::system::ResetableSystem;
+use crate::core::system::{ResetableSystem, System};
 use crate::domain::MotorParam;
 use crate::math::angle::Angle;
 use crate::math::modulator::Modulator;
@@ -392,7 +392,7 @@ impl MotorCalibrator {
     }
 }
 
-impl ResetableSystem for MotorCalibrator {
+impl System for MotorCalibrator {
     type Param = MotorCalibratorParam;
     type State = MotorCalibrationStage;
     type Input = MotorCalibratorInput;
@@ -459,8 +459,10 @@ impl ResetableSystem for MotorCalibrator {
     fn output(&self) -> Self::Output {
         self.output
     }
+}
 
+impl ResetableSystem for MotorCalibrator {
     fn reset(&mut self) {
-        *self = <Self as ResetableSystem>::new(self.param);
+        *self = <Self as System>::new(self.param);
     }
 }

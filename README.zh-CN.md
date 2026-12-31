@@ -6,7 +6,7 @@
 
 > **注意：** 这个库还处于非常早期的阶段 —— 当前只是一个个人兴趣驱动的项目，有空之后会继续更新 😀
 
-Spinphony 专为裸机嵌入式目标设计：无堆分配，基于 [`libm`](https://crates.io/crates/libm) 的 `f32` 数学运算，日志通过 [`defmt-or-log`](https://crates.io/crates/defmt-or-log) 门控，可选启用 `defmt` 或 `log` feature。所有组件都实现统一的 `ResetableSystem` trait（别名为 `System`），因此控制器、观测器和滤波器可以以相同的方式组合使用。
+Spinphony 专为裸机嵌入式目标设计：无堆分配，基于 [`libm`](https://crates.io/crates/libm) 的 `f32` 数学运算，日志通过 [`defmt-or-log`](https://crates.io/crates/defmt-or-log) 门控，可选启用 `defmt` 或 `log` feature。所有组件都实现统一的 `System` trait；需要显式重置的组件额外实现 `ResetableSystem`（`reset()`），因此控制器、观测器和滤波器可以以相同的方式组合使用。
 
 > 名字是个双关 —— *spin*（旋转）+ *symphony*（交响乐）。没错，它还能让你的电机播放音乐（见 `examples/motor_singing`）。
 
@@ -45,7 +45,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 | `domain` | 领域模型：`Command` / `Measurement` / `Telemetry`、`MotorParam`（电机 / 板级参数）、`MotorLifecycleControl` / `MotorLifecycle` / `MotorTransitionError`，以及 `ProtectionMonitor` / `ProtectionParam` / `MotorFault` / `MotorWarningSet` |
 | `observer` | `AngleObserver` (SMO + PLL)、`SlidingModeBackEmfObserver`、`PhaseLockLoopAngleObserver`、`AngularVelocityCalculator` |
 | `filter` | `LowPass1Pole`、`RateLimiter` |
-| `core` | `ResetableSystem` trait（别名 `System`）、`FrequencyDivider`、`ExecutionLimiter` |
+| `core` | `System` / `ResetableSystem` trait、`FrequencyDivider`、`ExecutionLimiter` |
 | `examples/motor_singing` | 振荡器、旋律播放器、MIDI 频率表、《D 大调卡农》示例（已移出主库） |
 | `examples/esp32-dengfocv4` | ESP32 + embassy FOC 示例（独立 crate，使用 esp 工具链构建） |
 | `examples/stm32h743iit6-embedfire-motor-control` | STM32H743 + embassy FOC 示例（独立 crate） |

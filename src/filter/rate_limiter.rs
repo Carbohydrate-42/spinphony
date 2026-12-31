@@ -1,4 +1,4 @@
-use crate::core::system::ResetableSystem;
+use crate::core::system::{ResetableSystem, System};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RateLimiterParam {
@@ -28,7 +28,7 @@ impl RateLimiter {
 	}
 }
 
-impl ResetableSystem for RateLimiter {
+impl System for RateLimiter {
 	type Param = RateLimiterParam;
 	type State = RateLimiterState;
 	type Input = f32;
@@ -68,6 +68,9 @@ impl ResetableSystem for RateLimiter {
 		self.state.output
 	}
 
+}
+
+impl ResetableSystem for RateLimiter {
 	fn reset(&mut self) {
 		self.input = 0.0;
 		self.state.output = 0.0;

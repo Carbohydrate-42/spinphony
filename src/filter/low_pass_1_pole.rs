@@ -1,4 +1,4 @@
-use crate::core::system::ResetableSystem;
+use crate::core::system::{ResetableSystem, System};
 
 pub struct LowPass1PoleParam {
 	pub tf: f32,
@@ -15,7 +15,7 @@ pub struct LowPass1Pole {
 	state: LowPass1PoleState,
 }
 
-impl ResetableSystem for LowPass1Pole {
+impl System for LowPass1Pole {
 	type Param = LowPass1PoleParam;
 	type State = LowPass1PoleState;
 	type Input = f32;
@@ -50,6 +50,9 @@ impl ResetableSystem for LowPass1Pole {
 		self.state.y
 	}
 
+}
+
+impl ResetableSystem for LowPass1Pole {
 	fn reset(&mut self) {
 		self.input = 0.0;
 		self.state.y = 0.0;

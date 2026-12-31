@@ -9,7 +9,7 @@ use crate::control::voltage_frequency_launcher::{
 	VoltageFrequencyLauncher, VoltageFrequencyLauncherParam,
 };
 use crate::core::execution_limiter::ExecutionLimiter;
-use crate::core::system::ResetableSystem;
+use crate::core::system::{ResetableSystem, System};
 use crate::math::angle::Angle;
 use defmt_or_log::info;
 use libm::fabsf;

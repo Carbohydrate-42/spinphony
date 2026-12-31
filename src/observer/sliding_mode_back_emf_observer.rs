@@ -1,4 +1,4 @@
-use crate::core::system::ResetableSystem;
+use crate::core::system::{ResetableSystem, System};
 use crate::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
 
 pub struct SlidingModeBackEmfParam {
@@ -53,7 +53,7 @@ impl SlidingModeBackEmfObserver {
 	}
 }
 
-impl ResetableSystem for SlidingModeBackEmfObserver {
+impl System for SlidingModeBackEmfObserver {
 	type Param = SlidingModeBackEmfParam;
 	type State = SlidingModeBackEmfState;
 	type Input = SlidingModeBackEmfInput;
@@ -119,6 +119,9 @@ impl ResetableSystem for SlidingModeBackEmfObserver {
 		(self.state.e_alpha_filtered, self.state.e_beta_filtered)
 	}
 
+}
+
+impl ResetableSystem for SlidingModeBackEmfObserver {
 	fn reset(&mut self) {
 		self.input = SlidingModeBackEmfInput {
 			i_alpha: 0.0,

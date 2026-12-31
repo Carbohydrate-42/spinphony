@@ -9,7 +9,7 @@ use crate::control::voltage_frequency_launcher_sensorless_velocity::{
 	VoltageFrequencyLauncherSensorlessVelocity, VoltageFrequencyLauncherSensorlessVelocityInput,
 	VoltageFrequencyLauncherSensorlessVelocityParam,
 };
-use crate::core::system::ResetableSystem;
+use crate::core::system::{ResetableSystem, System};
 use crate::filter::rate_limiter::{RateLimiter, RateLimiterParam};
 use crate::domain::{
 	Command, Measurement, MotorFault, MotorLifecycle, MotorLifecycleControl, MotorParam,
@@ -422,7 +422,7 @@ impl MotorLifecycleControl for MotorRunner {
 	}
 }
 
-impl ResetableSystem for MotorRunner {
+impl System for MotorRunner {
 	type Param = MotorRunnerParam;
 	type State = MotorRunnerState;
 	type Input = (Command, Measurement);
@@ -483,6 +483,9 @@ impl ResetableSystem for MotorRunner {
 		self.state.triple_phase_voltage_with_vbus_bias
 	}
 
+}
+
+impl ResetableSystem for MotorRunner {
 	fn reset(&mut self) {
 		self.command = Command::default();
 		self.measurement = Measurement::default();

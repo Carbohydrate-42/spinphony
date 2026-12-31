@@ -6,7 +6,7 @@ A `#![no_std]` Field-Oriented Control (FOC) library for BLDC / PMSM motors, writ
 
 > **Note:** This library is still at a very early stage — it's currently a personal hobby project, and I'll keep updating it when I have time 😀
 
-Spinphony is designed for bare-metal embedded targets: no heap allocation, `f32` math backed by [`libm`](https://crates.io/crates/libm), and optional logging gated by [`defmt-or-log`](https://crates.io/crates/defmt-or-log) (`defmt` or `log` feature). Every component implements a unified `ResetableSystem` trait (aliased as `System`), so controllers, observers and filters compose the same way.
+Spinphony is designed for bare-metal embedded targets: no heap allocation, `f32` math backed by [`libm`](https://crates.io/crates/libm), and optional logging gated by [`defmt-or-log`](https://crates.io/crates/defmt-or-log) (`defmt` or `log` feature). Every component implements a unified `System` trait; components that support explicit resetting additionally implement `ResetableSystem` (`reset()`), so controllers, observers and filters compose the same way.
 
 > The name is a pun — *spin* + *symphony*. Yes, it can also play music on your motor (see `examples/motor_singing`).
 
@@ -45,7 +45,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 | `domain` | Domain model types: `Command` / `Measurement` / `Telemetry`, `MotorParam` (motor / board parameters), `MotorLifecycleControl` / `MotorLifecycle` / `MotorTransitionError`, and `ProtectionMonitor` / `ProtectionParam` / `MotorFault` / `MotorWarningSet` |
 | `observer` | `AngleObserver` (SMO + PLL), `SlidingModeBackEmfObserver`, `PhaseLockLoopAngleObserver`, `AngularVelocityCalculator` |
 | `filter` | `LowPass1Pole`, `RateLimiter` |
-| `core` | `ResetableSystem` trait (alias `System`), `FrequencyDivider`, `ExecutionLimiter` |
+| `core` | `System` / `ResetableSystem` traits, `FrequencyDivider`, `ExecutionLimiter` |
 | `examples/motor_singing` | Oscillator, melody player, MIDI note table and Canon in D demo (moved out of the library) |
 | `examples/esp32-dengfocv4` | ESP32 + embassy FOC example (standalone crate, build with the esp toolchain) |
 | `examples/stm32h743iit6-embedfire-motor-control` | STM32H743 + embassy FOC example (standalone crate) |

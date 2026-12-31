@@ -1,6 +1,6 @@
 use core::f32::consts::PI;
 use libm::sinf;
-use spinphony::core::system::ResetableSystem;
+use spinphony::core::system::{ResetableSystem, System};
 
 pub struct OscParam {
 	pub init_freq: f32,
@@ -26,7 +26,7 @@ pub struct Oscillator {
 	input: OscInput,
 }
 
-impl ResetableSystem for Oscillator {
+impl System for Oscillator {
 	type Param = OscParam;
 	type State = OscState;
 	type Input = OscInput;
@@ -78,6 +78,9 @@ impl ResetableSystem for Oscillator {
 		OscOutput { sample }
 	}
 
+}
+
+impl ResetableSystem for Oscillator {
 	fn reset(&mut self) {
 		self.state.phase = 0.0;
 		self.state.amp = 0.0;

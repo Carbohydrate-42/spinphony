@@ -1,4 +1,4 @@
-use crate::core::system::ResetableSystem;
+use crate::core::system::{ResetableSystem, System};
 use crate::observer::phase_lock_loop_angle_observer::{PhaseLockLoopAngleObserver, PhaseLockLoopAngleObserverInput, PhaseLockLoopAngleObserverOutput, PhaseLockLoopAngleObserverParam};
 use crate::observer::sliding_mode_back_emf_observer::{SlidingModeBackEmfInput, SlidingModeBackEmfObserver, SlidingModeBackEmfParam};
 
@@ -14,7 +14,7 @@ pub struct AngleObserver {
 	phase_lock_loop_angle_observer: PhaseLockLoopAngleObserver,
 }
 
-impl ResetableSystem for AngleObserver {
+impl System for AngleObserver {
 	type Param = AngleObserverParam;
 	type State = ();
 	type Input = SlidingModeBackEmfInput;
@@ -68,6 +68,9 @@ impl ResetableSystem for AngleObserver {
 		self.phase_lock_loop_angle_observer.output()
 	}
 
+}
+
+impl ResetableSystem for AngleObserver {
 	fn reset(&mut self) {
 		self.input = SlidingModeBackEmfInput {
 			i_alpha: 0.0,

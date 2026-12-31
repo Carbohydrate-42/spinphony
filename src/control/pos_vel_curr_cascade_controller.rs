@@ -13,7 +13,7 @@
 //! - 当前实现仅包含 d/q 两轴独立 PI 电流环，尚未实现交叉耦合前馈解耦、弱磁和 MTPA。
 
 use crate::control::pid_controller::{PIDController, PIDControllerParam};
-use crate::core::system::ResetableSystem;
+use crate::core::system::{ResetableSystem, System};
 use crate::core::frequency_divider::FrequencyDivider;
 use crate::math::angle::Angle;
 use core::f32::consts::PI;
@@ -251,7 +251,7 @@ impl PosVelCurrCascadeController {
 	}
 }
 
-impl ResetableSystem for PosVelCurrCascadeController {
+impl System for PosVelCurrCascadeController {
 	type Param = PosVelCurrCascadeControllerParam;
 	type State = PosVelCurrCascadeControllerState;
 	type Input = PosVelCurrCascadeControllerInput;
@@ -357,6 +357,9 @@ impl ResetableSystem for PosVelCurrCascadeController {
 		self.state.output
 	}
 
+}
+
+impl ResetableSystem for PosVelCurrCascadeController {
 	fn reset(&mut self) {
 		self.input = PosVelCurrCascadeControllerInput::default();
 		self.state.output = PosVelCurrCascadeControllerOutput::default();
