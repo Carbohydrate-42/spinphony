@@ -16,6 +16,7 @@ Spinphony is designed for bare-metal embedded targets: no heap allocation, `f32`
 - **Modulation** — SPWM, SVPWM (classic sector method and Min-Max zero-sequence injection), with voltage limiting, runtime bus-voltage compensation and DC-bus bias output ready for PWM duty cycles
 - **Cascade control** — position → velocity → dual-axis `id` / `iq` current loops built on PID controllers with output limiting and integral anti-windup
 - **Motor / board parameter model** — `MotorParam` centralizes pole pairs, Rs / Ls, permanent-magnet flux linkage, rated limits and the bus-voltage window, with electrical time-constant / torque-constant / back-EMF estimates and derivation of default protection thresholds and triple-loop output limits
+- **Calibration & identification** — `MotorCalibrator` runs the current-offset → phase-order → encoder-zero → Rs / Ls / flux sequence automatically; each step is also available as a standalone building block in the `calibration` module
 - **Control modes** — position / velocity / current closed loop, velocity open loop, and sensorless velocity control with V/F launch and a smooth open-loop → closed-loop transition
 - **Protection & warnings** — overcurrent, over/under-voltage, over-temperature, stall, timeout and sensor-loss/numerical checks, with non-fatal `MotorWarning` telemetry and latching `MotorFault` protection (thresholds, debounce and hysteresis)
 - **Sensorless observers** — sliding-mode back-EMF observer + PLL angle observer, plus an angular velocity calculator
@@ -38,7 +39,9 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 |---|---|
 | `math` | `CoordinateTransform` (Clarke / Park transforms), `Angle` wrapping and mechanical-to-electrical angle helpers, `Modulator` — SPWM / SVPWM, voltage limiting, DC-bus bias |
 | `control` | `PosVelCurrCascadeController`, `PIDController`, `OpenLoopVelocity`, `VoltageFrequencyLauncher`, `VoltageFrequencyLauncherSensorlessVelocity` |
+| `calibration` | `CurrentOffsetCalibrator` (three-phase current offsets), `EncoderZeroCalibrator` (mechanical zero), `PhaseOrderDetector` (phase order), `RsEstimator` / `LsEstimator` / `FluxLinkageEstimator` |
 | `motor_runner` | `MotorRunner`, `MotorRunnerParam` / `MotorRunnerModeParam` / `MotorRunnerState`, `MotorControlMode` — runtime dispatch, lifecycle-driven output and modulation |
+| `motor_calibrator` | `MotorCalibrator`, `MotorCalibratorParam` / `MotorCalibratorInput`, `MotorCalibrationResult` — automatic current-offset → phase-order → encoder-zero → Rs → Ls → flux calibration sequence |
 | `domain` | Domain model types: `Command` / `Measurement` / `Telemetry`, `MotorParam` (motor / board parameters), `MotorLifecycleControl` / `MotorLifecycle` / `MotorTransitionError`, and `ProtectionMonitor` / `ProtectionParam` / `MotorFault` / `MotorWarningSet` |
 | `observer` | `AngleObserver` (SMO + PLL), `SlidingModeBackEmfObserver`, `PhaseLockLoopAngleObserver`, `AngularVelocityCalculator` |
 | `filter` | `LowPass1Pole`, `RateLimiter` |
@@ -173,6 +176,44 @@ stateDiagram-v2
 - **Warnings vs faults** — `MotorWarning` (overcurrent, over/under-voltage, over-temperature, over-modulation, tracking error, sensor saturation) is non-fatal, available through `warnings()` and `telemetry().warnings`, and clears automatically with hysteresis. Threshold crossings configured as `MotorFault` latch into `Fault(MotorFault)` and force a safe output.
 - **Safe mode switching** — `set_mode()` is only accepted in `Idle`; stop first (`stop()`), then `set_mode()`, then `start()`. Calling it while running/aligning returns `InvalidState`; while faulted it returns `FaultActive(fault)`.
 
+## Motor Calibration
+
+`MotorCalibrator` runs the fixed sequence current-offset → phase-order → encoder-zero → Rs → Ls → flux linkage, with a usage pattern similar to `MotorRunner`:
+
+```rust
+use spinphony::core::system::System;
+use spinphony::motor_calibrator::{MotorCalibrator, MotorCalibratorInput, MotorCalibratorParam};
+
+let mut calibrator = MotorCalibrator::new(MotorCalibratorParam {
+    motor: motor_param,
+    align_voltage: 1.0,
+    phase_order_voltage: 2.0,
+    ..Default::default()
+});
+
+loop {
+    let (ia, ib, ic) = read_phase_currents();
+    calibrator.set_input(MotorCalibratorInput {
+        position_meas: read_encoder(),
+        velocity_meas: estimate_velocity(),
+        phase_current_a: ia,
+        phase_current_b: ib,
+        phase_current_c: ic,
+        bus_voltage_meas: 24.0,
+    });
+    calibrator.update(dt);
+    let (ua, ub, uc) = calibrator.output();
+    set_pwm_duty(ua, ub, uc);
+
+    if let Some(result) = calibrator.result() {
+        motor.set_zero_position_angle(result.zero_position_angle);
+        let mut updated_motor = motor_param;
+        result.apply_to_motor(&mut updated_motor);
+        break;
+    }
+}
+```
+
 ## What This Library Does NOT Do
 
 Spinphony is a pure control-algorithm library. It is hardware-agnostic and deliberately leaves all peripherals to your HAL / application layer, including:
@@ -200,13 +241,13 @@ Spinphony is still far from a production-grade FOC stack. Compared with mature m
 - [x] Unified torque / current / velocity / position limiting (`TripleLoopOutputLimiter`: q-axis torque-current limit, dq current vector limit, velocity limit and position-error limit)
 - [x] Bus-voltage measurement and compensation (`Measurement::bus_voltage` updates the modulator's `vbus` each cycle; invalid / non-positive measurements are ignored so the last valid / nominal value remains)
 
-P0 foundation items are complete, and the P1 unified motor / board parameter model is done too. Next recommended: calibration and commissioning.
+P0 foundation items are complete; the P1 unified motor / board parameter model and calibration / identification are done too. Next recommended: field-weakening control and voltage limiting.
 
 > The simulation tests are intended as control-logic regression only (coordinate sign, loop polarity, closed-loop convergence). Hardware-level fidelity (parameter mismatch, sensor non-idealities, bus ripple, dead time, FFT / waveform analysis, etc.) is not modelled further in this repo and is delegated to the MATLAB/Simulink co-simulation listed under P3.
 
 ### P1 — Core control capability
 
-- [ ] Calibration and commissioning: encoder zero-offset auto-calibration, current offset / phase-order detection, Rs / Ls / flux identification
+- [x] Calibration and commissioning: encoder zero-offset auto-calibration, current offset / phase-order detection, Rs / Ls / flux identification — `CurrentOffsetCalibrator`, `EncoderZeroCalibrator`, `PhaseOrderDetector`, `RsEstimator`, `LsEstimator`, `FluxLinkageEstimator`
 - [x] Unified motor / board parameter model (Rs, Ls, flux, rated limits, temperature) — `MotorParam`, with electrical / torque constant and back-EMF estimates plus derived default protection thresholds and output limits
 - [ ] Field-weakening control and voltage-limit strategies
 - [ ] MTPA (maximum torque per ampere)

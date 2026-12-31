@@ -16,6 +16,7 @@ Spinphony 专为裸机嵌入式目标设计：无堆分配，基于 [`libm`](htt
 - **调制方式** —— SPWM、SVPWM（经典扇区法和 Min-Max 零序注入），带电压限幅、母线电压实时补偿和母线偏置，输出可直接映射为 PWM 占空比
 - **级联控制** —— 位置 → 速度 → `id` / `iq` 双轴电流三环级联，基于带输出限幅和积分抗饱和的 PID 控制器
 - **电机 / 板级参数模型** —— `MotorParam` 集中管理极对数、Rs / Ls、永磁体磁链、额定限值与母线电压窗口，并提供电气时间常数 / 转矩常数 / 反电动势估算，以及默认保护阈值与三环输出限幅的派生
+- **标定与辨识** —— `MotorCalibrator` 自动串起电流零偏、相序、编码器零位、Rs / Ls / 磁链辨识；各步骤也可单独使用 `calibration` 模块中的基础组件
 - **控制模式** —— 位置 / 速度 / 电流闭环、速度开环，以及无感速度控制（V/F 启动，开环到闭环平滑切换）
 - **保护与告警** —— 过流、过压 / 欠压、过温、堵转、超时与传感器丢失 / 数值检查；非致命 `MotorWarning` 遥测与锁存 `MotorFault` 保护（阈值、去抖、滞回）
 - **无感观测器** —— 滑模反电动势观测器（SMO）+ 锁相环角度观测器（PLL），以及角速度计算器
@@ -38,7 +39,9 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 |---|---|
 | `math` | `CoordinateTransform`（Clarke / Park 变换）、`Angle` 角度归一化与机械角转电角度工具、`Modulator` —— SPWM / SVPWM、电压限幅、母线偏置 |
 | `control` | `PosVelCurrCascadeController`、`PIDController`、`OpenLoopVelocity`、`VoltageFrequencyLauncher`、`VoltageFrequencyLauncherSensorlessVelocity` |
+| `calibration` | `CurrentOffsetCalibrator`（三相电流零偏）、`EncoderZeroCalibrator`（机械零位）、`PhaseOrderDetector`（相序）、`RsEstimator` / `LsEstimator` / `FluxLinkageEstimator` |
 | `motor_runner` | `MotorRunner`、`MotorRunnerParam` / `MotorRunnerModeParam` / `MotorRunnerState`、`MotorControlMode` —— 运行时：按模式分发、根据生命周期输出和调制 |
+| `motor_calibrator` | `MotorCalibrator`、`MotorCalibratorParam` / `MotorCalibratorInput`、`MotorCalibrationResult` —— 电流零偏 → 相序 → 编码器零位 → Rs → Ls → 磁链自动标定流程 |
 | `domain` | 领域模型：`Command` / `Measurement` / `Telemetry`、`MotorParam`（电机 / 板级参数）、`MotorLifecycleControl` / `MotorLifecycle` / `MotorTransitionError`，以及 `ProtectionMonitor` / `ProtectionParam` / `MotorFault` / `MotorWarningSet` |
 | `observer` | `AngleObserver` (SMO + PLL)、`SlidingModeBackEmfObserver`、`PhaseLockLoopAngleObserver`、`AngularVelocityCalculator` |
 | `filter` | `LowPass1Pole`、`RateLimiter` |
@@ -173,6 +176,44 @@ stateDiagram-v2
 - **告警与故障分级** —— `MotorWarning`（过流、过压 / 欠压、过温、过调制、跟踪误差、传感器饱和）为非致命告警，可通过 `warnings()` 或 `telemetry().warnings` 读取，并带滞回自动恢复；配置为 `MotorFault` 的阈值越界会锁存到 `Fault(MotorFault)` 并强制输出安全电压。
 - **安全模式切换** —— `set_mode()` 只允许在 `Idle` 状态调用，顺序为 `stop() → set_mode() → start()`；运行 / 对齐中调用返回 `InvalidState`，故障状态调用返回 `FaultActive(fault)`。
 
+## 电机标定
+
+`MotorCalibrator` 按固定顺序完成 电流零偏 → 相序 → 编码器零位 → Rs → Ls → 磁链 标定，对外用法与 `MotorRunner` 类似：
+
+```rust
+use spinphony::core::system::System;
+use spinphony::motor_calibrator::{MotorCalibrator, MotorCalibratorInput, MotorCalibratorParam};
+
+let mut calibrator = MotorCalibrator::new(MotorCalibratorParam {
+    motor: motor_param,
+    align_voltage: 1.0,
+    phase_order_voltage: 2.0,
+    ..Default::default()
+});
+
+loop {
+    let (ia, ib, ic) = read_phase_currents();
+    calibrator.set_input(MotorCalibratorInput {
+        position_meas: read_encoder(),
+        velocity_meas: estimate_velocity(),
+        phase_current_a: ia,
+        phase_current_b: ib,
+        phase_current_c: ic,
+        bus_voltage_meas: 24.0,
+    });
+    calibrator.update(dt);
+    let (ua, ub, uc) = calibrator.output();
+    set_pwm_duty(ua, ub, uc);
+
+    if let Some(result) = calibrator.result() {
+        motor.set_zero_position_angle(result.zero_position_angle);
+        let mut updated_motor = motor_param;
+        result.apply_to_motor(&mut updated_motor);
+        break;
+    }
+}
+```
+
 ## 这个库不做什么
 
 Spinphony 是一个纯控制算法库，与硬件无关。以下外设相关的工作刻意留给你的 HAL / 应用层处理：
@@ -200,13 +241,13 @@ Spinphony 距离工业级 FOC 控制栈还有不少差距。相较于成熟电�
 - [x] 统一的转矩 / 电流 / 速度 / 位置限幅管理（`TripleLoopOutputLimiter`：q 轴转矩电流限幅、dq 电流矢量限幅、速度限幅与位置误差限幅）
 - [x] 母线电压测量与补偿（`Measurement::bus_voltage` 每周期更新调制器 `vbus`；无效或 `<= 0` 的测量值会被忽略，保持上一次有效值或标称值）
 
-P0 地基项已完成，P1 的统一电机 / 板级参数模型也已完成；下一步推荐：标定与调试。
+P0 地基项已完成；P1 的统一电机 / 板级参数模型与标定 / 辨识已完成，下一步推荐：弱磁控制与电压限幅策略。
 
 > 现有仿真测试只作为控制逻辑回归（坐标变换符号、环路极性、闭环收敛）使用；更接近硬件的保真度（参数失配、传感器非理想因素、母线纹波、死区、FFT / 波形分析等）不在本仓库内继续堆模型，改为通过 P3 的 MATLAB/Simulink 联合仿真验证。
 
 ### P1 —— 核心控制能力
 
-- [ ] 标定与调试：编码器零位自动标定、电流零偏 / 相序检测、Rs / Ls / 磁链辨识
+- [x] 标定与调试：编码器零位自动标定、电流零偏 / 相序检测、Rs / Ls / 磁链辨识 —— `CurrentOffsetCalibrator`、`EncoderZeroCalibrator`、`PhaseOrderDetector`、`RsEstimator`、`LsEstimator`、`FluxLinkageEstimator`
 - [x] 统一的电机 / 板级参数模型（Rs、Ls、磁链、额定限值、温度）—— `MotorParam`，并提供电气 / 转矩常数、反电动势估算以及默认保护阈值和输出限幅的派生
 - [ ] 弱磁控制与电压限幅策略
 - [ ] MTPA（最大转矩电流比控制）
