@@ -240,20 +240,20 @@ async fn main(_spawner: Spawner) {
 	// 	hall_task(hall_runner)
 	// ));
 
-	// _spawner.spawn(unwrap!(
-	// 	single_motor_control_task(
-	// 		motor_1_enable,
-	// 		pmsm_motor,
-	// 		optical_electricity_encoder,
-	// 		triple_shunt_current_sensor
-	// 	)
-	// ));
-	//
-	// _spawner.spawn(unwrap!(
-	// 	optical_electricity_encoder_runner_task(
-	// 		optical_electricity_encoder_runner
-	// 	)
-	// ));
+	_spawner.spawn(unwrap!(
+		optical_electricity_encoder_runner_task(
+			optical_electricity_encoder_runner
+		)
+	));
+
+	_spawner.spawn(unwrap!(
+		single_motor_control_task(
+			motor_1_enable,
+			pmsm_motor,
+			optical_electricity_encoder,
+			triple_shunt_current_sensor
+		)
+	));
 
 	// _spawner.spawn(unwrap!(
 	// 	optical_electricity_encoder_task(

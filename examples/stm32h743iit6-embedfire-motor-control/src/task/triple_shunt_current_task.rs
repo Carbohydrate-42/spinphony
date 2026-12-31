@@ -27,7 +27,7 @@ pub async fn triple_shunt_current_task(
 
 
 	loop {
-		let currents = triple_shunt_current_sensor.read(SampleTime::CYCLES8_5);
+		let currents = triple_shunt_current_sensor.read(SampleTime::CYCLES8_5, 0.0001);
 
 		debug!(
 			"iu: {} A, iv: {} A, iw: {} A",

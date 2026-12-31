@@ -2,6 +2,7 @@ use crate::driver::hall_sensor::HallSensor;
 use crate::driver::optical_electricity_encoder_v2::EncoderSensor;
 use crate::driver::pmsm_motor_42jsf840as10008::PmsmMotor42JSF840AS10008;
 use crate::driver::triple_shunt_current_sensor_amc1200sdubr::TripleShuntCurrentSensorAmc1200sdubr;
+use spinphony::calibration::PhaseOrder;
 use spinphony::domain::{Command, Measurement, MotorLifecycleControl};
 use spinphony::motor_calibrator::{MotorCalibrator, MotorCalibratorInput, MotorCalibratorParam};
 use spinphony::motor_runner::{MotorRunner, MotorRunnerModeParam, MotorRunnerParam};
@@ -19,7 +20,7 @@ use embassy_stm32::adc::SampleTime;
 use embassy_stm32::gpio::Output;
 use embassy_stm32::peripherals::{ADC1, PA3, PA4, PA6, TIM1};
 use embassy_stm32::Peri;
-use embassy_time::{Instant, Timer};
+use embassy_time::{Duration, Instant, Ticker, Timer};
 
 #[task]
 pub async fn single_motor_control_task(
@@ -59,8 +60,9 @@ pub async fn single_motor_control_task(
 
 	// part 2. motor calibration: current offset -> phase order -> encoder zero -> Rs / Ls / flux
 	let mut motor_param = pmsm_motor.motor_param();
-	let flux_velocity = 2.0 * (2.0 * PI);
-	let flux_v_f_ratio = (pmsm_motor.voltage_power_supply * 0.05) / flux_velocity;
+	// 磁链辨识用较高的转速：低速时死区造成的电压误差占比大，会把磁链估高。
+	let flux_velocity = 5.0 * (2.0 * PI);
+	let flux_v_f_ratio = 0.05;
 	let mut calibrator = MotorCalibrator::new(MotorCalibratorParam {
 		motor: motor_param,
 		align_voltage: 1.0,
@@ -83,12 +85,17 @@ pub async fn single_motor_control_task(
 
 	info!("starting motor calibration");
 	let mut last = Instant::now();
+	let mut calibration_ticker = Ticker::every(Duration::from_micros(100)); // 10 kHz
+	let mut calibration_log_div = FrequencyDivider::new(2000); // ~200 ms
 	let calibration = loop {
 		let now = Instant::now();
 		let mut dt = now.duration_since(last).as_micros() as f32 * 1e-6;
 		last = now;
-		if dt <= 0.0 {
-			dt = 1e-3;
+		if !(dt > 0.0) {
+			dt = 1e-4;
+		}
+		if dt > 0.05 {
+			dt = 0.05;
 		}
 
 		let position_meas =
@@ -96,7 +103,7 @@ pub async fn single_motor_control_task(
 		angular_velocity_calculator.set_input(position_meas);
 		angular_velocity_calculator.update(dt);
 		let velocity_meas = angular_velocity_calculator.output();
-		let currents = triple_shunt_current_sensor.read(SampleTime::CYCLES8_5);
+		let currents = triple_shunt_current_sensor.read(SampleTime::CYCLES8_5, dt);
 
 		calibrator.set_input(MotorCalibratorInput {
 			position_meas,
@@ -110,17 +117,38 @@ pub async fn single_motor_control_task(
 		let (ua, ub, uc) = calibrator.output();
 		pmsm_motor.set_pwm_output(ua, ub, uc);
 
+		if calibration_log_div.tick() {
+			debug!(
+				"cal stage {}: ia={} ib={} ic={} pos={} vel={} ua={} ub={} uc={}",
+				calibrator.stage() as u8,
+				currents.iu,
+				currents.iv,
+				currents.iw,
+				position_meas,
+				velocity_meas,
+				ua,
+				ub,
+				uc
+			);
+		}
+
 		if let Some(result) = calibrator.result() {
 			break result;
 		}
-		Timer::after_micros(1).await;
+		calibration_ticker.next().await;
+	};
+	let phase_order_code: u8 = match calibration.phase_order {
+		Some(PhaseOrder::Normal) => 1,
+		Some(PhaseOrder::Reversed) => 2,
+		_ => 0,
 	};
 	info!(
-		"calibration done: zero={}, rs={}, ls={}, flux={}",
+		"calibration done: zero={}, rs={}, ls={}, flux={}, phase_order={}",
 		calibration.zero_position_angle,
 		calibration.rs,
 		calibration.ls,
 		calibration.flux_linkage,
+		phase_order_code,
 	);
 	calibration.apply_to_motor(&mut motor_param);
 	angular_velocity_calculator.reset();
@@ -164,20 +192,34 @@ pub async fn single_motor_control_task(
 		align_voltage: 0.0,
 		protection: Default::default(),
 		voltage_slew_rate: None,
-		mode: MotorRunnerModeParam::Position(cascade_controller_param),
+		// mode: MotorRunnerModeParam::Position(cascade_controller_param),
+		mode: MotorRunnerModeParam::OpenLoopVelocity,
 	});
 	let _ = motor_controller.start();
 
-	// closed loop
-	let mut log_print_div = FrequencyDivider::new(5000);
+	// open-loop V/F test
+	const OPEN_LOOP_TARGET_VEL_RAD_S: f32 = 15.0 * (2.0 * PI); // 15 rev/s mechanical
+	const OPEN_LOOP_RAMP_TIME_S: f32 = 5.0;
+	// 实测反电动势约 1.1 V @ 10 rev/s -> 约 0.0175 V/(mech rad/s)；留一点余量取 0.02
+	const OPEN_LOOP_V_F_RATIO: f32 = 0.02; // V per mechanical rad/s
+	const OPEN_LOOP_V_BOOST: f32 = 0.25; // V at standstill
+
+	let mut open_loop_elapsed: f32 = 0.0;
+	let mut log_print_div = FrequencyDivider::new(1000); // ~100 ms at 10 kHz
+	let mut control_ticker = Ticker::every(Duration::from_micros(100)); // 10 kHz
+	let mut id_avg_sum: f32 = 0.0;
+	let mut iq_avg_sum: f32 = 0.0;
+	let mut avg_count: u32 = 0;
 	let mut last = Instant::now();
 	loop {
 		let now = Instant::now();
 		let mut dt = now.duration_since(last).as_micros() as f32 * 1e-6;
 		last = now;
-
-		if dt <= 0.0 {
-			dt = 1e-3
+		if !(dt > 0.0) {
+			dt = 1e-4;
+		}
+		if dt > 0.05 {
+			dt = 0.05;
 		}
 
 		// measure position
@@ -189,7 +231,7 @@ pub async fn single_motor_control_task(
 		let velocity_meas = angular_velocity_calculator.output();
 
 		// read current
-		let currents = triple_shunt_current_sensor.read(SampleTime::CYCLES8_5);
+		let currents = triple_shunt_current_sensor.read(SampleTime::CYCLES8_5, dt);
 		let (id_meas, iq_meas) = CoordinateTransform::measure_dq(
 			currents.iu,
 			currents.iv,
@@ -197,9 +239,16 @@ pub async fn single_motor_control_task(
 			motor_controller.get_theta_by_mech_angle(position_meas),
 		);
 
-		motor_controller.set_command(Command::for_position(
-			(pmsm_motor.dir as f32) * TARGET_ANGLE_RAD,
+		// open-loop V/F ramp: velocity ramps from 0 to target, voltage follows V/F + boost
+		open_loop_elapsed += dt;
+		let ramp = (open_loop_elapsed / OPEN_LOOP_RAMP_TIME_S).min(1.0);
+		let velocity_ref = OPEN_LOOP_TARGET_VEL_RAD_S * ramp;
+		let voltage_ref = OPEN_LOOP_V_BOOST + OPEN_LOOP_V_F_RATIO * velocity_ref;
+		motor_controller.set_command(Command::for_open_loop_velocity(
+			voltage_ref,
+			velocity_ref,
 		));
+
 		motor_controller.set_measurement(Measurement {
 			position: position_meas,
 			velocity: velocity_meas,
@@ -223,19 +272,33 @@ pub async fn single_motor_control_task(
 			uc_with_vbus_bias,
 		);
 
+		id_avg_sum += id_meas;
+		iq_avg_sum += iq_meas;
+		avg_count += 1;
+
 		if log_print_div.tick() {
+			let (_ud_ref, uq_ref, theta_ref) = motor_controller.telemetry().park_result;
+			let inv = 1.0 / avg_count as f32;
 			debug!(
-				"dt : {} , ua : {} , ub : {}, uc : {}, ia: {}, ib: {}, ic: {}, pos_meas : {}, id_meas : {}, iq_meas : {}",
+				"dt:{} v_ref:{} v_meas:{} theta:{} uq:{} ua:{} ub:{} uc:{} id_avg:{} iq_avg:{} pos:{}",
 				dt,
-				ua_with_vbus_bias, ub_with_vbus_bias, uc_with_vbus_bias,
-				currents.iu, currents.iv, currents.iw,
+				velocity_ref,
+				velocity_meas,
+				theta_ref,
+				uq_ref,
+				ua_with_vbus_bias,
+				ub_with_vbus_bias,
+				uc_with_vbus_bias,
+				id_avg_sum * inv,
+				iq_avg_sum * inv,
 				position_meas,
-				id_meas,
-				iq_meas
 			);
+			id_avg_sum = 0.0;
+			iq_avg_sum = 0.0;
+			avg_count = 0;
 		}
 
 		// use await to yield task's control right
-		Timer::after_micros(1).await;
+		control_ticker.next().await;
 	}
 }
