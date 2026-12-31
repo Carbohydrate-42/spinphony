@@ -25,8 +25,8 @@ use crate::control::voltage_frequency_launcher::{
 use crate::core::system::{ResetableSystem, System};
 use crate::domain::MotorParam;
 use crate::math::angle::Angle;
-use crate::math::modulator::Modulator;
-use crate::math::transforms::CoordinateTransform;
+use crate::math::coordinate_transform::CoordinateTransform;
+use crate::math::voltage_modulator::VoltageModulator;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MotorCalibrationStage {
@@ -143,7 +143,7 @@ pub struct MotorCalibrator {
     stage: MotorCalibrationStage,
     elapsed: f32,
 
-    modulator: Modulator,
+    modulator: VoltageModulator,
     open_loop_velocity: OpenLoopVelocity,
     voltage_frequency_launcher: VoltageFrequencyLauncher,
 
@@ -399,7 +399,7 @@ impl System for MotorCalibrator {
     type Output = (f32, f32, f32);
 
     fn new(param: Self::Param) -> Self {
-        let modulator = Modulator::new(param.motor.nominal_bus_voltage);
+        let modulator = VoltageModulator::new(param.motor.nominal_bus_voltage);
         let output = modulator.apply_vbus_bias(0.0, 0.0, 0.0);
 
         Self {

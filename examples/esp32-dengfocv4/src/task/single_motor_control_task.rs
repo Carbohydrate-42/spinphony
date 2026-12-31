@@ -7,7 +7,7 @@ use spinphony::motor_runner::{MotorRunner, MotorRunnerModeParam, MotorRunnerPara
 use spinphony::core::system::{ResetableSystem, System};
 use spinphony::core::frequency_divider::FrequencyDivider;
 use spinphony::filter::low_pass_1_pole::LowPass1PoleParam;
-use spinphony::math::transforms::CoordinateTransform;
+use spinphony::math::coordinate_transform::CoordinateTransform;
 use spinphony::observer::angular_velocity_calculator::{AngularVelocityCalculator, AngularVelocityCalculatorParam};
 use core::f32::consts::PI;
 use defmt::{debug, error, info};

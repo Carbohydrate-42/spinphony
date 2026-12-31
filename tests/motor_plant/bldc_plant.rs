@@ -6,7 +6,7 @@
 //! - 反电动势为理想 120° 平顶 + 60° 线性过渡的梯形波；
 //! - 忽略磁饱和、温度变化、铁损、死区、开关纹波、相间互感；
 //! - 定子电感对称：$L_a = L_b = L_c = L_s$；
-//! - 坐标变换沿用 `spinphony::math::transforms::CoordinateTransform` 的
+//! - 坐标变换沿用 `spinphony::math::coordinate_transform::CoordinateTransform` 的
 //!   幅值不变 Clarke / Park 约定。
 //!
 //! # 梯形反电动势
@@ -69,7 +69,7 @@
 use core::f32::consts::PI;
 
 use spinphony::math::angle::Angle;
-use spinphony::math::transforms::CoordinateTransform;
+use spinphony::math::coordinate_transform::CoordinateTransform;
 
 use super::SimPlant;
 

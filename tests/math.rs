@@ -1,8 +1,8 @@
 use core::f32::consts::PI;
 
 use spinphony::math::angle::Angle;
-use spinphony::math::modulator::Modulator;
-use spinphony::math::transforms::CoordinateTransform;
+use spinphony::math::coordinate_transform::CoordinateTransform;
+use spinphony::math::voltage_modulator::VoltageModulator;
 
 fn assert_close(actual: f32, expected: f32, eps: f32) {
 	assert!(
@@ -41,7 +41,7 @@ fn transform_roundtrip_matches_input() {
 #[test]
 fn spwm_applies_vbus_bias_once() {
 	let vbus = 24.0;
-	let m = Modulator::new(vbus);
+	let m = VoltageModulator::new(vbus);
 	let (ua, ub, uc) = m.spwm(1.0, 0.0, 0.0);
 
 	// centered phase voltages are (1.0, -0.5, -0.5), plus vbus / 2
@@ -52,7 +52,7 @@ fn spwm_applies_vbus_bias_once() {
 
 #[test]
 fn modulator_set_vbus_updates_bias_and_validates() {
-	let mut m = Modulator::new(24.0);
+	let mut m = VoltageModulator::new(24.0);
 	let (ua, ub, uc) = m.svpwm_with_vbus_bias(0.0, 0.0, 0.0);
 	assert_close(ua, 12.0, 1e-4);
 	assert_close(ub, 12.0, 1e-4);
@@ -72,7 +72,7 @@ fn modulator_set_vbus_updates_bias_and_validates() {
 #[test]
 fn svpwm_classic_matches_min_max_and_stays_in_range() {
 	let vbus = 24.0;
-	let m = Modulator::new(vbus);
+	let m = VoltageModulator::new(vbus);
 
 	let samples = [
 		(0.0, 0.0),
@@ -102,7 +102,7 @@ fn svpwm_classic_matches_min_max_and_stays_in_range() {
 #[test]
 fn svpwm_clamps_reference_magnitude() {
 	let vbus = 24.0;
-	let m = Modulator::new(vbus);
+	let m = VoltageModulator::new(vbus);
 	let (ua, ub, uc) = m.svpwm(100.0, 0.0, 0.0);
 
 	for v in [ua, ub, uc] {

@@ -10,7 +10,7 @@ use spinphony::calibration::{
 use spinphony::core::system::System;
 use spinphony::domain::MotorParam;
 use spinphony::math::angle::Angle;
-use spinphony::math::transforms::CoordinateTransform;
+use spinphony::math::coordinate_transform::CoordinateTransform;
 use spinphony::motor_calibrator::{
 	MotorCalibrationStage, MotorCalibrator, MotorCalibratorInput, MotorCalibratorParam,
 };

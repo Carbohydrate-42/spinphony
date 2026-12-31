@@ -5,7 +5,7 @@
 //! - 三相星形连接且中性点浮空，只有差模电压产生电流；
 //! - 表贴式电机 $L_d = L_q = L_s$，反电动势为正弦；
 //! - 忽略磁饱和、温度变化、铁损、死区、开关纹波；
-//! - 坐标变换遵循 `spinphony::math::transforms::CoordinateTransform`：
+//! - 坐标变换遵循 `spinphony::math::coordinate_transform::CoordinateTransform`：
 //!
 //! $$
 //! \begin{aligned}
@@ -48,7 +48,7 @@
 //! $h = dt / N$，控制电压在周期内保持恒定（零阶保持）。
 
 use spinphony::math::angle::Angle;
-use spinphony::math::transforms::CoordinateTransform;
+use spinphony::math::coordinate_transform::CoordinateTransform;
 
 use super::SimPlant;
 

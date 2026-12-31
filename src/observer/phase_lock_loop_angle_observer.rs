@@ -2,7 +2,7 @@ use crate::control::pid_controller::{PIDController, PIDControllerParam};
 use crate::core::system::{ResetableSystem, System};
 use crate::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
 use crate::math::angle::Angle;
-use crate::math::transforms::CoordinateTransform;
+use crate::math::coordinate_transform::CoordinateTransform;
 
 pub struct PhaseLockLoopAngleObserverParam {
 	pub pid_param: PIDControllerParam,

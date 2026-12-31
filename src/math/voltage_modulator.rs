@@ -1,4 +1,4 @@
-use crate::math::transforms::CoordinateTransform;
+use crate::math::coordinate_transform::CoordinateTransform;
 use core::f32::consts::PI;
 use libm::{atan2f, floorf, sinf, sqrtf};
 
@@ -6,11 +6,11 @@ use libm::{atan2f, floorf, sinf, sqrtf};
 ///
 /// 约定：`vbus` 为母线电压。`svpwm_with_vbus_bias`、`spwm`、`svpwm_classic`
 /// 返回 `0..vbus` 的相电压（已含母线偏置）；`svpwm` 返回以 0 为中心的相电压。
-pub struct Modulator {
+pub struct VoltageModulator {
 	vbus: f32,
 }
 
-impl Modulator {
+impl VoltageModulator {
 	pub fn new(vbus: f32) -> Self {
 		Self { vbus }
 	}

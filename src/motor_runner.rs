@@ -17,7 +17,7 @@ use crate::domain::{
 	Telemetry,
 };
 use crate::math::angle::Angle;
-use crate::math::modulator::Modulator;
+use crate::math::voltage_modulator::VoltageModulator;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MotorControlMode {
@@ -130,13 +130,13 @@ pub struct MotorRunner {
 	voltage_slew_limiter_ud: RateLimiter,
 	voltage_slew_limiter_uq: RateLimiter,
 
-	pub modulator: Modulator,
+	pub modulator: VoltageModulator,
 }
 
 impl MotorRunner {
 	fn from_param(param: MotorRunnerParam) -> Self {
 		let motor = param.motor;
-		let modulator = Modulator::new(motor.nominal_bus_voltage);
+		let modulator = VoltageModulator::new(motor.nominal_bus_voltage);
 		let safe_output = modulator.apply_vbus_bias(0.0, 0.0, 0.0);
 
 		Self {

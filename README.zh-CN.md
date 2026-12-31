@@ -37,7 +37,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 
 | 模块 | 内容 |
 |---|---|
-| `math` | `CoordinateTransform`（Clarke / Park 变换）、`Angle` 角度归一化与机械角转电角度工具、`Modulator` —— SPWM / SVPWM、电压限幅、母线偏置 |
+| `math` | `CoordinateTransform`（Clarke / Park 变换）、`Angle` 角度归一化与机械角转电角度工具、`VoltageModulator` —— SPWM / SVPWM、电压限幅、母线偏置 |
 | `control` | `PosVelCurrCascadeController`、`PIDController`、`OpenLoopVelocity`、`VoltageFrequencyLauncher`、`VoltageFrequencyLauncherSensorlessVelocity` |
 | `calibration` | `CurrentOffsetCalibrator`（三相电流零偏）、`EncoderZeroCalibrator`（机械零位）、`PhaseOrderDetector`（相序）、`RsEstimator` / `LsEstimator` / `FluxLinkageEstimator` |
 | `motor_runner` | `MotorRunner`、`MotorRunnerParam` / `MotorRunnerModeParam` / `MotorRunnerState`、`MotorControlMode` —— 运行时：按模式分发、根据生命周期输出和调制 |

@@ -1,3 +1,3 @@
 pub mod angle;
-pub mod modulator;
-pub mod transforms;
+pub mod coordinate_transform;
+pub mod voltage_modulator;

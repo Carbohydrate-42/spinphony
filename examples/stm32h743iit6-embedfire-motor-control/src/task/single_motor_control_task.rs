@@ -10,7 +10,7 @@ use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeContro
 use spinphony::core::system::{ResetableSystem, System};
 use spinphony::core::frequency_divider::FrequencyDivider;
 use spinphony::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
-use spinphony::math::transforms::CoordinateTransform;
+use spinphony::math::coordinate_transform::CoordinateTransform;
 use spinphony::observer::angular_velocity_calculator::{AngularVelocityCalculator, AngularVelocityCalculatorParam};
 use core::f32::consts::PI;
 use defmt::{debug, error, info};
