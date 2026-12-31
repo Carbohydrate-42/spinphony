@@ -1,3 +1,9 @@
+use spinphony::control::initial_position_detector::InitialPositionDetectorParam;
+use spinphony::control::initial_position_detector_sensorless_velocity::{
+	InitialPositionDetectorSensorlessVelocity, InitialPositionDetectorSensorlessVelocityInput,
+	InitialPositionDetectorSensorlessVelocityParam,
+	InitialPositionDetectorSensorlessVelocityState,
+};
 use spinphony::control::open_loop_velocity::{
 	OpenLoopVelocity, OpenLoopVelocityInput, OpenLoopVelocityParam,
 };
@@ -278,6 +284,120 @@ fn sensorless_velocity_reset_returns_to_open_loop() {
 	sensorless.reset();
 	let output = sensorless.output();
 	assert_eq!(output.state, SensorlessVelocityState::OpenLoop);
+	assert_close(output.uq, 0.0, 1e-6);
+	assert_close(output.theta, 0.0, 1e-6);
+}
+
+fn ipd_sensorless_controller() -> InitialPositionDetectorSensorlessVelocity {
+	InitialPositionDetectorSensorlessVelocity::new(
+		4,
+		InitialPositionDetectorSensorlessVelocityParam {
+			cascade_controller_param: Default::default(),
+			initial_position_detector_param: InitialPositionDetectorParam {
+				pulse_voltage: 1.0,
+				pulse_time: 1e-3,
+				decay_time: 1e-3,
+				sample_count: 3,
+				..Default::default()
+			},
+			sensorless_velocity_param: SensorlessVelocityParam {
+				theta_err_limit: 0.05,
+				uq_err_limit: 0.005,
+				blend_time: 0.1,
+			},
+			open_loop_voltage: 0.0,
+			open_loop_velocity_start: 0.0,
+			open_loop_velocity_end: 0.0,
+			open_loop_ramp_time: 0.0,
+		},
+	)
+}
+
+#[test]
+fn ipd_sensorless_velocity_enters_closed_loop() {
+	let mut controller = ipd_sensorless_controller();
+	controller.set_input(InitialPositionDetectorSensorlessVelocityInput {
+		position_meas: 0.0,
+		velocity_ref: 0.0,
+		velocity_meas: 0.0,
+		current_d_meas: 0.0,
+		current_q_meas: 0.0,
+	});
+	assert_eq!(
+		controller.state(),
+		InitialPositionDetectorSensorlessVelocityState::InitialPosition
+	);
+
+	// 零电流下 IPD 很快结束；期间输出应为脉冲电压请求
+	let mut saw_pulse = false;
+	for _ in 0..20 {
+		controller.update(0.01);
+		let output = controller.output();
+		if output.state == InitialPositionDetectorSensorlessVelocityState::InitialPosition
+			&& output.ud > 0.0
+		{
+			saw_pulse = true;
+		}
+		if controller.state() != InitialPositionDetectorSensorlessVelocityState::InitialPosition {
+			break;
+		}
+	}
+	assert!(saw_pulse);
+	assert_eq!(
+		controller.state(),
+		InitialPositionDetectorSensorlessVelocityState::OpenLoop
+	);
+
+	controller.update(0.01);
+	assert_eq!(
+		controller.state(),
+		InitialPositionDetectorSensorlessVelocityState::Transition
+	);
+
+	for _ in 0..20 {
+		controller.update(0.01);
+	}
+	assert_eq!(
+		controller.state(),
+		InitialPositionDetectorSensorlessVelocityState::ClosedLoop
+	);
+	let output = controller.output();
+	assert!(output.ud.is_finite() && output.uq.is_finite() && output.theta.is_finite());
+}
+
+#[test]
+fn ipd_sensorless_velocity_reset_returns_to_initial_position() {
+	let mut controller = ipd_sensorless_controller();
+	controller.set_input(InitialPositionDetectorSensorlessVelocityInput {
+		position_meas: 0.0,
+		velocity_ref: 0.0,
+		velocity_meas: 0.0,
+		current_d_meas: 0.0,
+		current_q_meas: 0.0,
+	});
+	for _ in 0..20 {
+		controller.update(0.01);
+		if controller.state() != InitialPositionDetectorSensorlessVelocityState::InitialPosition {
+			break;
+		}
+	}
+	controller.update(0.01);
+	assert_eq!(
+		controller.state(),
+		InitialPositionDetectorSensorlessVelocityState::Transition
+	);
+
+	controller.reset();
+	let output = controller.output();
+	assert_eq!(
+		controller.state(),
+		InitialPositionDetectorSensorlessVelocityState::InitialPosition
+	);
+	assert_eq!(
+		output.state,
+		InitialPositionDetectorSensorlessVelocityState::InitialPosition
+	);
+	assert_close(output.ud, 0.0, 1e-6);
 	assert_close(output.uq, 0.0, 1e-6);
 	assert_close(output.theta, 0.0, 1e-6);
 }

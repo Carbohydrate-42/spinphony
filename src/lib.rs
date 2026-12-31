@@ -18,6 +18,12 @@ pub use control::initial_position_detector::{
 	InitialPositionDetector, InitialPositionDetectorInput, InitialPositionDetectorOutput,
 	InitialPositionDetectorParam, InitialPositionStage,
 };
+pub use control::initial_position_detector_sensorless_velocity::{
+	InitialPositionDetectorSensorlessVelocity, InitialPositionDetectorSensorlessVelocityInput,
+	InitialPositionDetectorSensorlessVelocityOutput,
+	InitialPositionDetectorSensorlessVelocityParam,
+	InitialPositionDetectorSensorlessVelocityState,
+};
 pub use control::voltage_frequency_launcher_sensorless_velocity::{
 	SensorlessVelocityParam, SensorlessVelocityState,
 	VoltageFrequencyLauncherSensorlessVelocity,

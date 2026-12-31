@@ -183,6 +183,34 @@ fn motor_runner_sensorless_mode_uses_mode_specific_param() {
 }
 
 #[test]
+fn motor_runner_ipd_sensorless_mode_uses_mode_specific_param() {
+	let vbus = 24.0;
+	let mut mc = MotorRunner::new(MotorRunnerParam {
+		motor: test_motor(4, vbus),
+		zero_position_angle: 0.0,
+		align_voltage: 0.0,
+		protection: Default::default(),
+		voltage_slew_rate: None,
+		mode: MotorRunnerModeParam::InitialPositionDetectorSensorlessVelocity(Default::default()),
+	});
+	assert_eq!(
+		mc.mode(),
+		MotorControlMode::InitialPositionDetectorSensorlessVelocity
+	);
+
+	mc.set_command(Command::for_velocity(1.0));
+	mc.set_measurement(Measurement::default());
+	assert!(mc.start().is_ok());
+	mc.update(0.001);
+
+	let (ua, ub, uc) = mc.output();
+	for v in [ua, ub, uc] {
+		assert!(v.is_finite());
+		assert!((0.0..=vbus).contains(&v));
+	}
+}
+
+#[test]
 fn motor_runner_stop_holds_zero_voltage_until_start() {
 	let vbus = 24.0;
 	let mut mc = MotorRunner::new(MotorRunnerParam {

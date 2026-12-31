@@ -19,6 +19,7 @@ Spinphony is designed for bare-metal embedded targets: no heap allocation, `f32`
 - **Calibration & identification** — `MotorCalibrator` runs the current-offset → phase-order → encoder-zero → Rs / Ls / flux sequence automatically; each step is also available as a standalone building block in the `calibration` module
 - **Control modes** — position / velocity / current closed loop, velocity open loop, and sensorless velocity control with V/F launch and a smooth open-loop → closed-loop transition
 - **Initial position detection (IPD)** — `InitialPositionDetector` injects short voltage pulses along multiple directions at standstill, fits the `2θ` harmonic, resolves the N/S pole by magnetic-saturation asymmetry and outputs the initial rotor electrical angle
+- **Sensorless startup without V/F** — `InitialPositionDetectorSensorlessVelocity`: IPD initial angle → open-loop drag from the detected angle → smooth handoff to observer closed loop, without aligning to a fixed angle or dragging with a V/F ramp
 - **Protection & warnings** — overcurrent, over/under-voltage, over-temperature, stall, timeout and sensor-loss/numerical checks, with non-fatal `MotorWarning` telemetry and latching `MotorFault` protection (thresholds, debounce and hysteresis)
 - **Sensorless observers** — sliding-mode back-EMF observer + PLL angle observer, plus an angular velocity calculator
 - **Filters** — first-order (single-pole) low-pass filter
@@ -39,7 +40,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 | Module | Contents |
 |---|---|
 | `math` | `CoordinateTransform` (Clarke / Park transforms), `Angle` wrapping and mechanical-to-electrical angle helpers, `VoltageModulator` — SPWM / SVPWM, voltage limiting, DC-bus bias |
-| `control` | `PosVelCurrCascadeController`, `PIDController`, `OpenLoopVelocity`, `InitialPositionDetector`, `VoltageFrequencyLauncher`, `VoltageFrequencyLauncherSensorlessVelocity` |
+| `control` | `PosVelCurrCascadeController`, `PIDController`, `OpenLoopVelocity`, `InitialPositionDetector`, `InitialPositionDetectorSensorlessVelocity`, `VoltageFrequencyLauncher`, `VoltageFrequencyLauncherSensorlessVelocity` |
 | `calibration` | `CurrentOffsetCalibrator` (three-phase current offsets), `EncoderZeroCalibrator` (mechanical zero), `PhaseOrderDetector` (phase order), `RsEstimator` / `LsEstimator` / `FluxLinkageEstimator` |
 | `motor_runner` | `MotorRunner`, `MotorRunnerParam` / `MotorRunnerModeParam` / `MotorRunnerState`, `MotorControlMode` — runtime dispatch, lifecycle-driven output and modulation |
 | `motor_calibrator` | `MotorCalibrator`, `MotorCalibratorParam` / `MotorCalibratorInput`, `MotorCalibrationResult` — automatic current-offset → phase-order → encoder-zero → Rs → Ls → flux calibration sequence |
@@ -131,6 +132,7 @@ loop {
 | `Current` | Dual-axis `id` / `iq` current (torque) loop |
 | `OpenLoopVelocity` | Open-loop velocity control (no feedback) |
 | `VoltageFrequencyLauncherSensorlessVelocity` | V/F launch (reusing `OpenLoopVelocity`) → cascade velocity closed loop with observer angle, smooth transition |
+| `InitialPositionDetectorSensorlessVelocity` | IPD initial position detection → open-loop drag from the detected angle (pulse voltage request during IPD) → cascade velocity closed loop with observer angle, smooth transition |
 
 ### About d/q Axes
 
@@ -256,7 +258,7 @@ P0 foundation items are complete; the P1 unified motor / board parameter model a
 - [ ] Multi-turn position handling, soft limits and homing
 - [ ] Observer upgrade: Luenberger observer / flux observer, observer delay / angle compensation, parameter-mismatch robustness
 - [x] Initial position detection (IPD) — `InitialPositionDetector`: multi-direction pulse injection + `2θ` fit + saturation-based polarity detection
-- [ ] Sensorless startup without V/F: feed the IPD result into a sensorless startup / handoff flow
+- [x] Sensorless startup without V/F — `InitialPositionDetectorSensorlessVelocity`: IPD initial angle → open-loop drag → smooth observer closed-loop handoff
 - [ ] Observer and estimator verification across speed ranges
 - [ ] Current reconstruction (single / double shunt) and phase-current offset calibration
 - [ ] ADC / PWM synchronization hooks and sampling timing abstractions

@@ -1,3 +1,7 @@
+use crate::control::initial_position_detector_sensorless_velocity::{
+	InitialPositionDetectorSensorlessVelocity, InitialPositionDetectorSensorlessVelocityInput,
+	InitialPositionDetectorSensorlessVelocityParam,
+};
 use crate::control::open_loop_velocity::{
 	OpenLoopVelocity, OpenLoopVelocityInput, OpenLoopVelocityParam,
 };
@@ -28,6 +32,8 @@ pub enum MotorControlMode {
 	OpenLoopVelocity,
 
 	VoltageFrequencyLauncherSensorlessVelocity,
+
+	InitialPositionDetectorSensorlessVelocity,
 }
 
 /// 控制模式及其专属参数：只需为当前模式提供参数
@@ -38,6 +44,9 @@ pub enum MotorRunnerModeParam {
 	OpenLoopVelocity,
 	VoltageFrequencyLauncherSensorlessVelocity(
 		VoltageFrequencyLauncherSensorlessVelocityParam,
+	),
+	InitialPositionDetectorSensorlessVelocity(
+		InitialPositionDetectorSensorlessVelocityParam,
 	),
 }
 
@@ -77,6 +86,9 @@ enum MotorRunnerMode {
 	Cascade(PosVelCurrCascadeController),
 	OpenLoopVelocity(OpenLoopVelocity),
 	VoltageFrequencyLauncherSensorlessVelocity(VoltageFrequencyLauncherSensorlessVelocity),
+	InitialPositionDetectorSensorlessVelocity(
+		InitialPositionDetectorSensorlessVelocity,
+	),
 }
 
 impl MotorRunnerMode {
@@ -97,6 +109,11 @@ impl MotorRunnerMode {
 			MotorRunnerModeParam::VoltageFrequencyLauncherSensorlessVelocity(param) => {
 				Self::VoltageFrequencyLauncherSensorlessVelocity(
 					VoltageFrequencyLauncherSensorlessVelocity::new(pole_pairs, param),
+				)
+			}
+			MotorRunnerModeParam::InitialPositionDetectorSensorlessVelocity(param) => {
+				Self::InitialPositionDetectorSensorlessVelocity(
+					InitialPositionDetectorSensorlessVelocity::new(pole_pairs, param),
 				)
 			}
 		}
@@ -264,6 +281,9 @@ impl MotorRunner {
 			MotorRunnerMode::VoltageFrequencyLauncherSensorlessVelocity(_) => {
 				MotorControlMode::VoltageFrequencyLauncherSensorlessVelocity
 			}
+			MotorRunnerMode::InitialPositionDetectorSensorlessVelocity(_) => {
+				MotorControlMode::InitialPositionDetectorSensorlessVelocity
+			}
 		}
 	}
 
@@ -308,6 +328,9 @@ impl MotorRunner {
 			MotorRunnerMode::Cascade(controller) => controller.reset(),
 			MotorRunnerMode::OpenLoopVelocity(open_loop_velocity) => open_loop_velocity.reset(),
 			MotorRunnerMode::VoltageFrequencyLauncherSensorlessVelocity(sensorless) => {
+				sensorless.reset()
+			}
+			MotorRunnerMode::InitialPositionDetectorSensorlessVelocity(sensorless) => {
 				sensorless.reset()
 			}
 		}
@@ -376,6 +399,19 @@ impl MotorRunner {
 				let output = sensorless.output();
 
 				(0.0, output.uq, output.theta)
+			}
+			MotorRunnerMode::InitialPositionDetectorSensorlessVelocity(sensorless) => {
+				sensorless.set_input(InitialPositionDetectorSensorlessVelocityInput {
+					position_meas: measurement.position,
+					velocity_ref: command.velocity_ref,
+					velocity_meas: measurement.velocity,
+					current_d_meas: measurement.current_d,
+					current_q_meas: measurement.current_q,
+				});
+				sensorless.update(dt);
+				let output = sensorless.output();
+
+				(output.ud, output.uq, output.theta)
 			}
 		}
 	}

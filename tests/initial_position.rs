@@ -2,6 +2,12 @@ use spinphony::control::initial_position_detector::{
 	InitialPositionDetector, InitialPositionDetectorInput, InitialPositionDetectorParam,
 	InitialPositionStage,
 };
+use spinphony::control::initial_position_detector_sensorless_velocity::{
+	InitialPositionDetectorSensorlessVelocity, InitialPositionDetectorSensorlessVelocityInput,
+	InitialPositionDetectorSensorlessVelocityParam,
+	InitialPositionDetectorSensorlessVelocityState,
+};
+use spinphony::control::voltage_frequency_launcher_sensorless_velocity::SensorlessVelocityParam;
 use spinphony::core::system::{ResetableSystem, System};
 use spinphony::domain::MotorParam;
 use spinphony::math::angle::Angle;
@@ -165,4 +171,75 @@ fn initial_position_detector_handles_negative_angle_wrap() {
 		Angle::diff(detected, theta_rotor).abs() < 0.25,
 		"theta_rotor = {theta_rotor}, detected = {detected}"
 	);
+}
+
+#[test]
+fn ipd_sensorless_velocity_starts_from_detected_angle() {
+	let theta_rotor = 1.1;
+	let motor = motor_param();
+
+	let param = InitialPositionDetectorSensorlessVelocityParam {
+		cascade_controller_param: Default::default(),
+		initial_position_detector_param: ipd_param(),
+		sensorless_velocity_param: SensorlessVelocityParam {
+			theta_err_limit: 0.05,
+			uq_err_limit: 0.005,
+			blend_time: 0.1,
+		},
+		open_loop_voltage: 1.0,
+		open_loop_velocity_start: 0.0,
+		open_loop_velocity_end: 0.0,
+		open_loop_ramp_time: 0.0,
+	};
+	let mut controller =
+		InitialPositionDetectorSensorlessVelocity::new(motor.pole_pairs, param);
+	let mut plant = SalientRlStandstill::new(theta_rotor);
+	let modulator = VoltageModulator::new(motor.nominal_bus_voltage);
+
+	let dt = 1e-4;
+	let mut finished_ipd = false;
+	for _ in 0..5000 {
+		controller.set_input(InitialPositionDetectorSensorlessVelocityInput {
+			position_meas: 0.0,
+			velocity_ref: 0.0,
+			velocity_meas: 0.0,
+			current_d_meas: plant.current_magnitude(),
+			current_q_meas: 0.0,
+		});
+		controller.update(dt);
+		let output = controller.output();
+		let (ua, ub, uc) = modulator.svpwm_with_vbus_bias(output.ud, output.uq, output.theta);
+		plant.step(dt, ua, ub, uc);
+
+		if controller.state() != InitialPositionDetectorSensorlessVelocityState::InitialPosition {
+			finished_ipd = true;
+			break;
+		}
+	}
+	assert!(finished_ipd);
+	assert_eq!(
+		controller.state(),
+		InitialPositionDetectorSensorlessVelocityState::OpenLoop
+	);
+
+	// 开环第一拍：电压矢量应从 IPD 检测到的电角度开始
+	controller.set_input(InitialPositionDetectorSensorlessVelocityInput {
+		position_meas: 0.0,
+		velocity_ref: 0.0,
+		velocity_meas: 0.0,
+		current_d_meas: plant.current_magnitude(),
+		current_q_meas: 0.0,
+	});
+	controller.update(dt);
+	let output = controller.output();
+	assert_eq!(
+		controller.state(),
+		InitialPositionDetectorSensorlessVelocityState::OpenLoop
+	);
+	assert!(
+		Angle::diff(output.theta, theta_rotor).abs() < 0.25,
+		"theta_rotor = {theta_rotor}, output.theta = {}",
+		output.theta
+	);
+	assert_close(output.uq, 1.0, 1e-6);
 }

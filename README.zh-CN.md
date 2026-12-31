@@ -19,6 +19,7 @@ Spinphony 专为裸机嵌入式目标设计：无堆分配，基于 [`libm`](htt
 - **标定与辨识** —— `MotorCalibrator` 自动串起电流零偏、相序、编码器零位、Rs / Ls / 磁链辨识；各步骤也可单独使用 `calibration` 模块中的基础组件
 - **控制模式** —— 位置 / 速度 / 电流闭环、速度开环，以及无感速度控制（V/F 启动，开环到闭环平滑切换）
 - **初始位置检测（IPD）** —— `InitialPositionDetector` 在静止时多方向注入短电压脉冲，拟合 `2θ` 谐波并由磁饱和差异区分 N / S 极，输出转子初始电角度
+- **无 V/F 的无感启动** —— `InitialPositionDetectorSensorlessVelocity`：IPD 检测初始角 → 从检测角开环强拖加速 → 平滑切换到观测器闭环，不需要先对齐到固定角度或用 V/F 曲线拖动
 - **保护与告警** —— 过流、过压 / 欠压、过温、堵转、超时与传感器丢失 / 数值检查；非致命 `MotorWarning` 遥测与锁存 `MotorFault` 保护（阈值、去抖、滞回）
 - **无感观测器** —— 滑模反电动势观测器（SMO）+ 锁相环角度观测器（PLL），以及角速度计算器
 - **滤波器** —— 一阶（单极点）低通滤波器
@@ -39,7 +40,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 | 模块 | 内容 |
 |---|---|
 | `math` | `CoordinateTransform`（Clarke / Park 变换）、`Angle` 角度归一化与机械角转电角度工具、`VoltageModulator` —— SPWM / SVPWM、电压限幅、母线偏置 |
-| `control` | `PosVelCurrCascadeController`、`PIDController`、`OpenLoopVelocity`、`InitialPositionDetector`、`VoltageFrequencyLauncher`、`VoltageFrequencyLauncherSensorlessVelocity` |
+| `control` | `PosVelCurrCascadeController`、`PIDController`、`OpenLoopVelocity`、`InitialPositionDetector`、`InitialPositionDetectorSensorlessVelocity`、`VoltageFrequencyLauncher`、`VoltageFrequencyLauncherSensorlessVelocity` |
 | `calibration` | `CurrentOffsetCalibrator`（三相电流零偏）、`EncoderZeroCalibrator`（机械零位）、`PhaseOrderDetector`（相序）、`RsEstimator` / `LsEstimator` / `FluxLinkageEstimator` |
 | `motor_runner` | `MotorRunner`、`MotorRunnerParam` / `MotorRunnerModeParam` / `MotorRunnerState`、`MotorControlMode` —— 运行时：按模式分发、根据生命周期输出和调制 |
 | `motor_calibrator` | `MotorCalibrator`、`MotorCalibratorParam` / `MotorCalibratorInput`、`MotorCalibrationResult` —— 电流零偏 → 相序 → 编码器零位 → Rs → Ls → 磁链自动标定流程 |
@@ -131,6 +132,7 @@ loop {
 | `Current` | `id` / `iq` 双轴电流（转矩）环 |
 | `OpenLoopVelocity` | 速度开环控制（无反馈） |
 | `VoltageFrequencyLauncherSensorlessVelocity` | V/F 启动（复用 `OpenLoopVelocity`）→ 级联速度闭环 + 观测器角度，平滑过渡 |
+| `InitialPositionDetectorSensorlessVelocity` | IPD 初始位置检测 → 从检测角开环强拖（IPD 阶段输出脉冲电压请求）→ 级联速度闭环 + 观测器角度，平滑过渡 |
 
 ### d/q 轴说明
 
@@ -256,7 +258,7 @@ P0 地基项已完成；P1 的统一电机 / 板级参数模型与标定 / 辨�
 - [ ] 多圈位置处理、软限位与回零
 - [ ] 观测器升级：龙伯格观测器 / 磁链观测器、观测器延时 / 角度补偿、参数失配鲁棒性
 - [x] 初始位置检测（IPD）—— `InitialPositionDetector`：多方向脉冲注入 + `2θ` 拟合 + 饱和极性判定
-- [ ] 不依赖 V/F 的无感启动：将 IPD 结果接入无感启动 / 过渡流程
+- [x] 不依赖 V/F 的无感启动 —— `InitialPositionDetectorSensorlessVelocity`：IPD 初始角 → 开环强拖 → 观测器闭环平滑切换
 - [ ] 宽速域下的观测器 / 估计器验证
 - [ ] 电流重构（单 / 双电阻采样）与相电流零偏校准
 - [ ] ADC / PWM 同步钩子与采样时序抽象

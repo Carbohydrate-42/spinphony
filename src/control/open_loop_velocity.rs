@@ -31,6 +31,18 @@ pub struct OpenLoopVelocity {
 	state: OpenLoopVelocityState,
 }
 
+impl OpenLoopVelocity {
+	/// 直接设置开环电角度 /rad（用于从 IPD 检测角等初始角接续）。
+	pub fn set_electrical_angle(&mut self, theta: f32) {
+		self.state.theta = Angle::wrap_to_pi(theta);
+	}
+
+	/// 当前开环电角度 /rad。
+	pub fn electrical_angle(&self) -> f32 {
+		self.state.theta
+	}
+}
+
 impl System for OpenLoopVelocity {
 	type Param = OpenLoopVelocityParam;
 	type State = OpenLoopVelocityState;
