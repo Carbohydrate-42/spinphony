@@ -177,7 +177,7 @@ Spinphony is still far from a production-grade FOC stack. Compared with mature m
 
 ### P0 — Foundation (do first)
 
-- [x] Basic motor plant simulator (SPMSM + BLDC) and closed-loop regression tests — see `tests/motor_plant` and `tests/closed_loop.rs`
+- [x] Basic motor plant simulator (SPMSM + BLDC) and closed-loop regression tests — see `tests/motor_plant` and `tests/closed_loop.rs` (intended as control-logic regression tests, not hardware-level fidelity)
 - [x] `MotorRunner` lifecycle state machine: `Idle / Align / Run / Fault` — basic transitions implemented
 - [x] Separate `Command`, `Measurements` and `Telemetry` types
 - [x] Fault detection and protection baseline: overcurrent, over/under-voltage, over-temperature, stall, sensor loss, timeout, NaN/Inf guards, warnings vs faults, debounce and hysteresis
@@ -189,19 +189,7 @@ Spinphony is still far from a production-grade FOC stack. Compared with mature m
 
 P0 foundation items are complete. Next recommended order: P1 unified motor / board parameter model.
 
-### P0+ — Simulation fidelity follow-ups (optional)
-
-The current baseline is sufficient for control-logic regression (coordinate sign, loop polarity and closed-loop convergence). Deepen it when more hardware-level fidelity is needed:
-
-- [ ] Controller / plant parameter mismatch tests (e.g. ±30% Rs / Ls / flux)
-- [ ] Sensor non-idealities: encoder/Hall quantization, noise and latency; current sensor offset / gain / drift; ADC quantization
-- [ ] Bus-voltage ripple, modulator saturation and dead-time / overmodulation effects
-- [ ] Richer load models: Coulomb friction, fan/pump load, spring-damper, backlash and gearbox
-- [ ] Saliency (`Ld != Lq`), magnetic saturation, torque ripple, cogging and back-EMF harmonics
-- [ ] Thermal model and temperature-dependent Rs / flux
-- [ ] BLDC six-step commutation model (120° conduction and floating phase)
-- [ ] Higher-order / variable-step solver or exact discretization with convergence checks
-- [ ] Waveform logging, plotting, FFT / torque-ripple analysis and parameter sweeps
+> The simulation tests are intended as control-logic regression only (coordinate sign, loop polarity, closed-loop convergence). Hardware-level fidelity (parameter mismatch, sensor non-idealities, bus ripple, dead time, FFT / waveform analysis, etc.) is not modelled further in this repo and is delegated to the MATLAB/Simulink co-simulation listed under P3.
 
 ### P1 — Core control capability
 
@@ -240,6 +228,8 @@ The current baseline is sufficient for control-logic regression (coordinate sign
 - [ ] `embedded-hal`-style adapter examples and reusable sensor/current-sampling traits
 - [ ] Wiring, tuning and porting documentation
 - [ ] Optional telemetry / communication hooks (CAN, UART, etc.; hardware protocols stay in the application layer)
+- [ ] MATLAB / Simulink co-simulation (option 1): build this library as a C-ABI dynamic library (`cdylib`) and call it from Simulink via `loadlibrary` / S-Function / a MATLAB Function, passing measurements and returning three-phase voltages each step
+- [ ] MATLAB / Simulink co-simulation (option 2): run a local server process and communicate with MATLAB / Simulink over a socket (UDP / TCP) for real closed-loop runs and waveform analysis
 
 ## License
 
