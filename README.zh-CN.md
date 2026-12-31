@@ -256,7 +256,7 @@ P0 地基项已完成；P1 的统一电机 / 板级参数模型与标定 / 辨�
 - [ ] MTPA（最大转矩电流比控制）
 - [ ] 轨迹生成：速度斜坡、梯形 / S 曲线规划
 - [ ] 多圈位置处理、软限位与回零
-- [ ] 观测器升级：龙伯格观测器 / 磁链观测器、观测器延时 / 角度补偿、参数失配鲁棒性
+- [ ] 观测器升级：龙伯格观测器 / 磁链观测器、观测器延时 / 角度补偿、参数失配鲁棒性 —— 已做：反电动势滤波角度滞后补偿（`AngleObserver` 输出加 `atan(ω_e·tf)`）、SMO 增益 / 边界层按电机参数推导（`SlidingModeBackEmfParam::for_motor`）、参数失配回归测试（`tests/observer.rs`）；待做：龙伯格 / 磁链观测器、在线 Rs 辨识
 - [x] 初始位置检测（IPD）—— `InitialPositionDetector`：多方向脉冲注入 + `2θ` 拟合 + 饱和极性判定
 - [x] 不依赖 V/F 的无感启动 —— `InitialPositionDetectorSensorlessVelocity`：IPD 初始角 → 开环强拖 → 观测器闭环平滑切换
 - [ ] 宽速域下的观测器 / 估计器验证

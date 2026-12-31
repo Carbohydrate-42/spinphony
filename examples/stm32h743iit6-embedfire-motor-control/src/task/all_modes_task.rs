@@ -343,15 +343,13 @@ pub async fn all_modes_task(
 	);
 
 	// part 3. angle observer (SMO + PLL) for sensorless modes
-	// 校准出来的 Rs 受死区/采样影响偏大（0.6~1.0Ω），SMO 先用电机铭牌参数。
+	// 校准出来的 Rs 受死区/采样影响偏大（0.6~1.0Ω），SMO 先用电机铭牌参数；
+	// smo_h / smo_limit 由电机参数推导（保证滑模可达条件），角度滱后由 AngleObserver 补偿。
 	let mut angle_observer = AngleObserver::new(AngleObserverParam {
-		sliding_mode_back_emf_param: SlidingModeBackEmfParam {
-			l_s: pmsm_motor.l_s,
-			r_s: pmsm_motor.r_s,
-			smo_h: 1.0,
-			smo_limit: 0.2,
-			lpf_tf: 0.001,
-		},
+		sliding_mode_back_emf_param: SlidingModeBackEmfParam::for_motor(
+			&motor_param,
+			0.001,
+		),
 		phase_lock_loop_angle_observer_param: PhaseLockLoopAngleObserverParam {
 			pid_param: PIDControllerParam {
 				kp: 521.0,
@@ -531,9 +529,14 @@ pub async fn all_modes_task(
 		pmsm_motor.set_pwm_output(ua, ub, uc);
 
 		// store the applied voltage (alpha-beta) for the next observer step
+		// 用调制器实际输出（含母线偏置 / 过调制限幅）反算 αβ 电压，比用指令 dq 更贴近真实施加值
 		let (ud_cmd, uq_cmd, theta_cmd) = motor_controller.telemetry().park_result;
-		let (u_alpha, u_beta) =
-			CoordinateTransform::inverse_park(ud_cmd, uq_cmd, theta_cmd);
+		let common_mode = (ua + ub + uc) / 3.0;
+		let (u_alpha, u_beta) = CoordinateTransform::clarke(
+			ua - common_mode,
+			ub - common_mode,
+			uc - common_mode,
+		);
 		u_alpha_prev = u_alpha;
 		u_beta_prev = u_beta;
 

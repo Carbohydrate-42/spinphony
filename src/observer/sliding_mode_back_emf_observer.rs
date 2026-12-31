@@ -1,4 +1,5 @@
 use crate::core::system::{ResetableSystem, System};
+use crate::domain::motor::MotorParam;
 use crate::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
 
 pub struct SlidingModeBackEmfParam {
@@ -6,11 +7,41 @@ pub struct SlidingModeBackEmfParam {
 	pub l_s: f32,
 	/// one shunt resistance /Ohm
 	pub r_s: f32,
-	/// smo gain
+	/// SMO 切换增益 /V，必须大于最大反电动势 `ω_e,max · ψ_f`，
+	/// 否则滑模不可达（高速时电流误差发散、观测器速度输出剧烈抖动）。
 	pub smo_h: f32,
+	/// SMO 电流误差边界层宽度 /A（`|i_err| < smo_limit` 时线性区，等效增益 `smo_h / smo_limit`）
 	pub smo_limit: f32,
 	/// 反电动势估计后的低通滤波时间常数 /s
 	pub lpf_tf: f32,
+}
+
+impl SlidingModeBackEmfParam {
+	/// SMO 电流误差反馈增益 `smo_h / smo_limit` /(V/A)。
+	///
+	/// 电流误差回路带宽 ≈ `smo_h / (smo_limit · l_s)`，
+	/// 取 5 V/A 时时间常数约 `l_s / 5`（0.66 mH 时为 132 µs，与实测示例一致）。
+	pub const SMO_ERROR_GAIN: f32 = 5.0;
+
+	/// 由电机参数推导一组全速域可用的 SMO 参数。
+	///
+	/// - `smo_h = 1.5 · ω_e,max · ψ_f`：留 1.5 倍余量保证滑模可达条件 `smo_h > |e|`；
+	/// - `smo_limit = smo_h / SMO_ERROR_GAIN`：与 `smo_h` 同比缩放，
+	///   否则单方面增大 `smo_h` 会让电流误差回路的时间常数小于控制周期而失稳；
+	/// - `lpf_tf` 由调用方给定（`AngleObserver` 会按它补偿反电动势滤波的角度滞后）。
+	pub fn for_motor(motor: &MotorParam, lpf_tf: f32) -> Self {
+		let max_electrical_velocity =
+			motor.max_velocity * motor.pole_pairs as f32;
+		let back_emf_max = (max_electrical_velocity * motor.flux_linkage).abs();
+		let smo_h = (1.5 * back_emf_max).max(0.1);
+		Self {
+			l_s: motor.ls,
+			r_s: motor.rs,
+			smo_h,
+			smo_limit: smo_h / Self::SMO_ERROR_GAIN,
+			lpf_tf,
+		}
+	}
 }
 
 pub struct SlidingModeBackEmfInput {

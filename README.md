@@ -256,7 +256,7 @@ P0 foundation items are complete; the P1 unified motor / board parameter model a
 - [ ] MTPA (maximum torque per ampere)
 - [ ] Trajectory generation: velocity ramps, trapezoidal / S-curve profiles
 - [ ] Multi-turn position handling, soft limits and homing
-- [ ] Observer upgrade: Luenberger observer / flux observer, observer delay / angle compensation, parameter-mismatch robustness
+- [ ] Observer upgrade: Luenberger observer / flux observer, observer delay / angle compensation, parameter-mismatch robustness — done: back-EMF filter phase-lag compensation (`AngleObserver` adds `atan(ω_e·tf)` to the angle), SMO gain / boundary layer derived from the motor parameters (`SlidingModeBackEmfParam::for_motor`), parameter-mismatch regression tests (`tests/observer.rs`); remaining: Luenberger / flux observers, online Rs identification
 - [x] Initial position detection (IPD) — `InitialPositionDetector`: multi-direction pulse injection + `2θ` fit + saturation-based polarity detection
 - [x] Sensorless startup without V/F — `InitialPositionDetectorSensorlessVelocity`: IPD initial angle → open-loop drag → smooth observer closed-loop handoff
 - [ ] Observer and estimator verification across speed ranges
