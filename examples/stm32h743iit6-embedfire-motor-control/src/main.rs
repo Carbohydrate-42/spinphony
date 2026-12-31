@@ -7,11 +7,11 @@ mod util;
 
 use crate::driver::hall_sensor;
 use crate::driver::hall_sensor::{new_hall, HallRunner, HallSensor};
-use crate::driver::optical_electricity_encoder_v2::{new_encoder, EncoderRunner, EncoderSensor};
+use crate::driver::optical_electricity_encoder::{new_encoder, EncoderRunner, EncoderSensor};
 use crate::driver::pmsm_motor_42jsf840as10008::PmsmMotor42JSF840AS10008;
 use crate::driver::triple_shunt_current_sensor_amc1200sdubr::TripleShuntCurrentSensorAmc1200sdubr;
+use crate::task::all_modes_task::all_modes_task;
 use crate::task::optical_electricity_encoder_task::optical_electricity_encoder_task;
-use crate::task::single_motor_control_task::single_motor_control_task;
 use crate::task::triple_shunt_current_task::triple_shunt_current_task;
 use core::future::pending;
 use defmt::*;
@@ -247,7 +247,7 @@ async fn main(_spawner: Spawner) {
 	));
 
 	_spawner.spawn(unwrap!(
-		single_motor_control_task(
+		all_modes_task(
 			motor_1_enable,
 			pmsm_motor,
 			optical_electricity_encoder,

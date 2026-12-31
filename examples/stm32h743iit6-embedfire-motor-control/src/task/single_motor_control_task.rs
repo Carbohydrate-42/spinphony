@@ -1,5 +1,5 @@
 use crate::driver::hall_sensor::HallSensor;
-use crate::driver::optical_electricity_encoder_v2::EncoderSensor;
+use crate::driver::optical_electricity_encoder::EncoderSensor;
 use crate::driver::pmsm_motor_42jsf840as10008::PmsmMotor42JSF840AS10008;
 use crate::driver::triple_shunt_current_sensor_amc1200sdubr::TripleShuntCurrentSensorAmc1200sdubr;
 use spinphony::calibration::PhaseOrder;
