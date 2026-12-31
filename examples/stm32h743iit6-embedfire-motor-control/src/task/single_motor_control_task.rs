@@ -3,10 +3,11 @@ use crate::driver::optical_electricity_encoder_v2::EncoderSensor;
 use crate::driver::pmsm_motor_42jsf840as10008::PmsmMotor42JSF840AS10008;
 use crate::driver::triple_shunt_current_sensor_amc1200sdubr::TripleShuntCurrentSensorAmc1200sdubr;
 use spinphony::domain::{Command, Measurement, MotorLifecycleControl};
+use spinphony::motor_calibrator::{MotorCalibrator, MotorCalibratorInput, MotorCalibratorParam};
 use spinphony::motor_runner::{MotorRunner, MotorRunnerModeParam, MotorRunnerParam};
 use spinphony::control::pid_controller::PIDControllerParam;
 use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerParam;
-use spinphony::core::system::System;
+use spinphony::core::system::{ResetableSystem, System};
 use spinphony::core::frequency_divider::FrequencyDivider;
 use spinphony::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
 use spinphony::math::transforms::CoordinateTransform;
@@ -18,7 +19,7 @@ use embassy_stm32::adc::SampleTime;
 use embassy_stm32::gpio::Output;
 use embassy_stm32::peripherals::{ADC1, PA3, PA4, PA6, TIM1};
 use embassy_stm32::Peri;
-use embassy_time::{Duration, Instant, Timer};
+use embassy_time::{Instant, Timer};
 
 #[task]
 pub async fn single_motor_control_task(
@@ -56,7 +57,75 @@ pub async fn single_motor_control_task(
 
 	info!("Current offsets: iu: {}, iv: {}, iw: {}", offset_iu, offset_iv, offset_iw);
 
-	// part 2. motor control init
+	// part 2. motor calibration: current offset -> phase order -> encoder zero -> Rs / Ls / flux
+	let mut motor_param = pmsm_motor.motor_param();
+	let flux_velocity = 2.0 * (2.0 * PI);
+	let flux_v_f_ratio = (pmsm_motor.voltage_power_supply * 0.05) / flux_velocity;
+	let mut calibrator = MotorCalibrator::new(MotorCalibratorParam {
+		motor: motor_param,
+		align_voltage: 1.0,
+		phase_order_voltage: 1.0,
+		settle_time: 0.5,
+		ls_decay_time: 0.05,
+		flux_velocity,
+		flux_ramp_time: 1.0,
+		flux_v_f_ratio,
+		flux_settle_time: 0.5,
+		..Default::default()
+	});
+	let mut angular_velocity_calculator = AngularVelocityCalculator::new(
+		AngularVelocityCalculatorParam {
+			low_pass1_pole_param: LowPass1PoleParam {
+				tf: 0.05,
+			}
+		}
+	);
+
+	info!("starting motor calibration");
+	let mut last = Instant::now();
+	let calibration = loop {
+		let now = Instant::now();
+		let mut dt = now.duration_since(last).as_micros() as f32 * 1e-6;
+		last = now;
+		if dt <= 0.0 {
+			dt = 1e-3;
+		}
+
+		let position_meas =
+			(pmsm_motor.dir as f32) * optical_electricity_encoder.mechanical_angle();
+		angular_velocity_calculator.set_input(position_meas);
+		angular_velocity_calculator.update(dt);
+		let velocity_meas = angular_velocity_calculator.output();
+		let currents = triple_shunt_current_sensor.read(SampleTime::CYCLES8_5);
+
+		calibrator.set_input(MotorCalibratorInput {
+			position_meas,
+			velocity_meas,
+			phase_current_a: currents.iu,
+			phase_current_b: currents.iv,
+			phase_current_c: currents.iw,
+			bus_voltage_meas: pmsm_motor.voltage_power_supply,
+		});
+		calibrator.update(dt);
+		let (ua, ub, uc) = calibrator.output();
+		pmsm_motor.set_pwm_output(ua, ub, uc);
+
+		if let Some(result) = calibrator.result() {
+			break result;
+		}
+		Timer::after_micros(1).await;
+	};
+	info!(
+		"calibration done: zero={}, rs={}, ls={}, flux={}",
+		calibration.zero_position_angle,
+		calibration.rs,
+		calibration.ls,
+		calibration.flux_linkage,
+	);
+	calibration.apply_to_motor(&mut motor_param);
+	angular_velocity_calculator.reset();
+
+	// part 3. motor control init
 	let cascade_controller_param = PosVelCurrCascadeControllerParam {
 		current_d_loop_pid_param: PIDControllerParam {
 			kp: 0.4,
@@ -79,7 +148,6 @@ pub async fn single_motor_control_task(
 			output_limit: Some(3.0),
 			integral_limit: Some(3.0),
 		},
-		// todo : debug position loop
 		position_loop_pid_param: PIDControllerParam {
 			kp: 0.5,
 			ki: 0.0,
@@ -90,115 +158,17 @@ pub async fn single_motor_control_task(
 		output_limiter: Default::default(),
 		loop_dividers: Default::default(),
 	};
-
-	let mut motor_controller = MotorRunner::new(
-		MotorRunnerParam {
-			motor: pmsm_motor.motor_param(),
-			zero_position_angle: 0.0,
-			align_voltage: 0.0,
-			protection: Default::default(),
-			voltage_slew_rate: None,
-			mode: MotorRunnerModeParam::OpenLoopVelocity,
-		}
-	);
-
-
-	// part 3. turn pmsm around open-loop to make encoder align
-	info!("starting open loop velocity progress");
+	let mut motor_controller = MotorRunner::new(MotorRunnerParam {
+		motor: motor_param,
+		zero_position_angle: calibration.zero_position_angle,
+		align_voltage: 0.0,
+		protection: Default::default(),
+		voltage_slew_rate: None,
+		mode: MotorRunnerModeParam::Position(cascade_controller_param),
+	});
 	let _ = motor_controller.start();
-
-	let mut last = Instant::now();
-
-	while !optical_electricity_encoder.is_aligned() {
-		let now = Instant::now();
-		let mut dt = now.duration_since(last).as_micros() as f32 * 1e-6;
-		last = now;
-
-		if dt <= 0.0 {
-			dt = 1e-3
-		}
-
-		motor_controller.set_command(Command::for_open_loop_velocity(
-			// NOTICE : turn the motor around like a gentleman, don't be rude, if not PMSM may work unexpectedly
-			pmsm_motor.voltage_power_supply * 0.05,
-			2.0 * (2.0 * PI),
-		));
-		motor_controller.update(dt);
-		let (
-			ua_with_vbus_bias,
-			ub_with_vbus_bias,
-			uc_with_vbus_bias
-		) = motor_controller.output();
-
-		pmsm_motor.set_pwm_output(
-			ua_with_vbus_bias,
-			ub_with_vbus_bias,
-			uc_with_vbus_bias,
-		);
-
-		// use await to yield task's control right
-		Timer::after_micros(1).await;
-	};
-	// loose
-	let (
-		zero_ua,
-		zero_ub,
-		zero_uc
-	) = motor_controller.modulator.svpwm_with_vbus_bias(
-		0.0,
-		0.0,
-		0.0,
-	);
-	pmsm_motor.set_pwm_output(
-		zero_ua,
-		zero_ub,
-		zero_uc,
-	);
-	Timer::after(Duration::from_secs(1)).await;
-	info!("finished open loop velocity progress to align the encoder zero position");
-
-	// part 4. measure zero angle
-	let (zero_ua, zero_ub, zero_uc) = motor_controller.modulator.svpwm_with_vbus_bias(
-		// NOTICE : Ud should not be too large, especially for PMSM with low small shunt resistance
-		// 		, shunt current would be very high when impulse raising
-		pmsm_motor.voltage_power_supply * 0.1,
-		0.0,
-		0.0,
-	);
-	pmsm_motor.set_pwm_output(zero_ua, zero_ub, zero_uc);
-	Timer::after(Duration::from_secs(1)).await;
-	let zero_position_angle = (pmsm_motor.dir as f32) * optical_electricity_encoder.mechanical_angle();
-	info!("zero position angle: {}", zero_position_angle);
-	motor_controller.set_zero_position_angle(zero_position_angle);
-	// loose
-	let (
-		zero_ua,
-		zero_ub,
-		zero_uc
-	) = motor_controller.modulator.svpwm_with_vbus_bias(
-		0.0,
-		0.0,
-		0.0,
-	);
-	pmsm_motor.set_pwm_output(
-		zero_ua,
-		zero_ub,
-		zero_uc,
-	);
-
-	// part 5. angular-velocity calculator init
-	let mut angular_velocity_calculator = AngularVelocityCalculator::new(
-		AngularVelocityCalculatorParam {
-			low_pass1_pole_param: LowPass1PoleParam {
-				tf: 0.05,
-			}
-		}
-	);
 
 	// closed loop
-	motor_controller.stop();
-	let _ = motor_controller.set_mode(MotorRunnerModeParam::Position(cascade_controller_param));
-	let _ = motor_controller.start();
 	let mut log_print_div = FrequencyDivider::new(5000);
 	let mut last = Instant::now();
 	loop {

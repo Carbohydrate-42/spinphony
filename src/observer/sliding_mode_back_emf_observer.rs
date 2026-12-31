@@ -51,6 +51,32 @@ impl SlidingModeBackEmfObserver {
 			err / limit
 		}
 	}
+
+	#[allow(clippy::too_many_arguments)]
+	fn update_axis(
+		param: &SlidingModeBackEmfParam,
+		dt: f32,
+		i_meas: f32,
+		u_meas: f32,
+		i_est: &mut f32,
+		e: &mut f32,
+		lpf: &mut LowPass1Pole,
+		e_filtered: &mut f32,
+	) {
+		// current estimate model : E_a = V_a - I_a * R_s - L_s * d(I_a)/dt
+		*i_est += dt * (-param.r_s / param.l_s * *i_est + (u_meas - *e) / param.l_s);
+
+		// current error
+		let i_err = *i_est - i_meas;
+
+		// SMO
+		*e = param.smo_h * Self::sat(i_err, param.smo_limit);
+
+		// low pass filter [output directly]
+		lpf.set_input(*e);
+		lpf.update(dt);
+		*e_filtered = lpf.output();
+	}
 }
 
 impl System for SlidingModeBackEmfObserver {
@@ -87,32 +113,35 @@ impl System for SlidingModeBackEmfObserver {
 	}
 
 
-	/// todo : reduce seamless code, alpha and beta axis have the same calculation progress
 	fn update(&mut self, dt: f32) {
-		let p = &self.param;
-		let s = &mut self.state;
-		let i = &self.input;
+		let Self {
+			param,
+			input,
+			state,
+			low_pass1pole_alpha,
+			low_pass1pole_beta,
+		} = self;
 
-		// current estimate model : E_a = V_a - I_a * R_s - L_s * d(I_a)/dt
-		s.i_alpha_est += dt * (-p.r_s / p.l_s * s.i_alpha_est + (i.u_alpha - s.e_alpha) / p.l_s);
-		s.i_beta_est += dt * (-p.r_s / p.l_s * s.i_beta_est + (i.u_beta - s.e_beta) / p.l_s);
-
-		// current error
-		let i_alpha_err = s.i_alpha_est - i.i_alpha;
-		let i_beta_err = s.i_beta_est - i.i_beta;
-
-		// SMO
-		s.e_alpha = p.smo_h * Self::sat(i_alpha_err, p.smo_limit);
-		s.e_beta = p.smo_h * Self::sat(i_beta_err, p.smo_limit);
-
-		// low pass filter [output directly]
-		self.low_pass1pole_alpha.set_input(s.e_alpha);
-		self.low_pass1pole_alpha.update(dt);
-		s.e_alpha_filtered = self.low_pass1pole_alpha.output();
-
-		self.low_pass1pole_beta.set_input(s.e_beta);
-		self.low_pass1pole_beta.update(dt);
-		s.e_beta_filtered = self.low_pass1pole_beta.output();
+		Self::update_axis(
+			param,
+			dt,
+			input.i_alpha,
+			input.u_alpha,
+			&mut state.i_alpha_est,
+			&mut state.e_alpha,
+			low_pass1pole_alpha,
+			&mut state.e_alpha_filtered,
+		);
+		Self::update_axis(
+			param,
+			dt,
+			input.i_beta,
+			input.u_beta,
+			&mut state.i_beta_est,
+			&mut state.e_beta,
+			low_pass1pole_beta,
+			&mut state.e_beta_filtered,
+		);
 	}
 
 	fn output(&self) -> Self::Output {

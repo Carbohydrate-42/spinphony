@@ -19,16 +19,15 @@ pub struct VoltageFrequencyLauncherParam {
     pub v_f_ratio: f32,
 }
 
-
 impl Default for VoltageFrequencyLauncherParam {
-	fn default() -> Self {
-		Self {
-			velocity_start: 0.0,
-			velocity_end: 0.0,
-			ramp_time: 0.0,
-			v_f_ratio: 0.0,
-		}
-	}
+    fn default() -> Self {
+        Self {
+            velocity_start: 0.0,
+            velocity_end: 0.0,
+            ramp_time: 0.0,
+            v_f_ratio: 0.0,
+        }
+    }
 }
 
 pub struct VoltageFrequencyLauncherOutput {
@@ -58,6 +57,21 @@ impl VoltageFrequencyLauncher {
         self.state.elapsed = 0.0;
         self.state.velocity = self.param.velocity_start;
     }
+
+    fn reset(param: &VoltageFrequencyLauncherParam) -> VoltageFrequencyLauncherState {
+        let acceleration = if param.ramp_time > 0.0 {
+            (param.velocity_end - param.velocity_start) / param.ramp_time
+        } else {
+            0.0
+        };
+
+        VoltageFrequencyLauncherState {
+            velocity: param.velocity_start,
+            acceleration,
+            elapsed: 0.0,
+            flag: VoltageFrequencyLauncherStateFlag::NotStarted,
+        }
+    }
 }
 
 impl System for VoltageFrequencyLauncher {
@@ -67,23 +81,8 @@ impl System for VoltageFrequencyLauncher {
     type Output = VoltageFrequencyLauncherOutput;
 
     fn new(param: Self::Param) -> Self {
-    	// todo : find a better way to use vf_launcher, now here is temporary
-        let acceleration = if param.ramp_time > 0.0 {
-            (param.velocity_end - param.velocity_start) / param.ramp_time
-        } else {
-            0.0
-        };
-        let velocity = param.velocity_start;
-
-        Self {
-            param,
-            state: VoltageFrequencyLauncherState {
-                velocity,
-                acceleration,
-                elapsed: 0.0,
-                flag: VoltageFrequencyLauncherStateFlag::NotStarted,
-            },
-        }
+        let state = Self::reset(&param);
+        Self { param, state }
     }
 
     fn set_input(&mut self, input: Self::Input) {
@@ -112,22 +111,10 @@ impl System for VoltageFrequencyLauncher {
             velocity: self.state.velocity,
         }
     }
-
 }
 
 impl ResetableSystem for VoltageFrequencyLauncher {
-	fn reset(&mut self) {
-		let acceleration: f32 = if self.param.ramp_time > 0.0 {
-			(self.param.velocity_end - self.param.velocity_start) / self.param.ramp_time
-		} else {
-			0.0
-		};
-
-		self.state = VoltageFrequencyLauncherState {
-			velocity: self.param.velocity_start,
-			acceleration,
-			elapsed: 0.0,
-			flag: VoltageFrequencyLauncherStateFlag::NotStarted,
-		};
-	}
+    fn reset(&mut self) {
+        self.state = Self::reset(&self.param);
+    }
 }

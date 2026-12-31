@@ -288,8 +288,7 @@ impl System for PosVelCurrCascadeController {
 		let velocity_ref = if self.mode == CascadeMode::Position {
 			if self.position_loop_div.tick() {
 				let pos_dt = dt * self.position_loop_div.div as f32;
-				// todo : considering one more position error rectifying mode 'Multi-turn' (多圈定位)
-				//  here is 'Position' Mode (最短路径)
+				// NOTE : 当前按最短路径（±π）处理位置误差，多圈定位尚未实现
 				let position_error = self.output_limiter.limit_position_error(
 					Angle::wrap_to_pi(self.input.position_ref - self.input.position_meas),
 				);
