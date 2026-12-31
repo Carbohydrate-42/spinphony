@@ -14,6 +14,10 @@ pub use calibration::{
 	CurrentOffsetCalibrator, EncoderZeroCalibrator, FluxLinkageEstimator, LsEstimator, PhaseOrder,
 	PhaseOrderDetector, RsEstimator,
 };
+pub use control::initial_position_detector::{
+	InitialPositionDetector, InitialPositionDetectorInput, InitialPositionDetectorOutput,
+	InitialPositionDetectorParam, InitialPositionStage,
+};
 pub use control::voltage_frequency_launcher_sensorless_velocity::{
 	SensorlessVelocityParam, SensorlessVelocityState,
 	VoltageFrequencyLauncherSensorlessVelocity,
