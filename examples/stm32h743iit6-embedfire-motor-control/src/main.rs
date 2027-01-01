@@ -10,7 +10,10 @@ use crate::driver::hall_sensor::{new_hall, HallRunner, HallSensor};
 use crate::driver::optical_electricity_encoder::{new_encoder, EncoderRunner, EncoderSensor};
 use crate::driver::pmsm_motor_42jsf840as10008::PmsmMotor42JSF840AS10008;
 use crate::driver::triple_shunt_current_sensor_amc1200sdubr::TripleShuntCurrentSensorAmc1200sdubr;
-use crate::task::all_modes_task::all_modes_task;
+use crate::task::sensored_control_task::sensored_control_task;
+// 无感示例（无编码器反馈）：开环 V/F / V/F 启动 / IPD 启动 + 观测器闭环。
+// 想看无感时把下面这条 use 和 spawn 打开、有感那条注释掉。
+// use crate::task::sensorless_control_task::sensorless_control_task;
 use crate::task::optical_electricity_encoder_task::optical_electricity_encoder_task;
 use crate::task::triple_shunt_current_task::triple_shunt_current_task;
 use core::future::pending;
@@ -247,13 +250,23 @@ async fn main(_spawner: Spawner) {
 	));
 
 	_spawner.spawn(unwrap!(
-		all_modes_task(
+		sensored_control_task(
 			motor_1_enable,
 			pmsm_motor,
 			optical_electricity_encoder,
 			triple_shunt_current_sensor
 		)
 	));
+
+	// 无感示例：同一组外设只能给一个任务，切换时把上面这段 spawn 注释掉
+	// _spawner.spawn(unwrap!(
+	// 	sensorless_control_task(
+	// 		motor_1_enable,
+	// 		pmsm_motor,
+	// 		optical_electricity_encoder,
+	// 		triple_shunt_current_sensor
+	// 	)
+	// ));
 
 	// _spawner.spawn(unwrap!(
 	// 	optical_electricity_encoder_task(
