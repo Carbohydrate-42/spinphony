@@ -6,7 +6,7 @@ A `#![no_std]` Field-Oriented Control (FOC) library for BLDC / PMSM motors, writ
 
 > **Note:** This library is still at a very early stage — it's currently a personal hobby project, and I'll keep updating it when I have time 😀
 
-Spinphony is designed for bare-metal embedded targets: no heap allocation, `f32` math backed by [`libm`](https://crates.io/crates/libm), and optional logging gated by [`defmt-or-log`](https://crates.io/crates/defmt-or-log) (`defmt` or `log` feature). Every component implements a unified `System` trait; components that support explicit resetting additionally implement `ResetableSystem` (`reset()`), so controllers, observers and filters compose the same way.
+Spinphony is designed for bare-metal embedded targets: no heap allocation, `f32` math backed by [`libm`](https://crates.io/crates/libm), and optional logging gated by [`defmt-or-log`](https://crates.io/crates/defmt-or-log) (`defmt` or `log` feature). Every component implements a unified `System` trait; components that support explicit resetting additionally implement `ResetableSystem` (`reset()`), so controllers, observers and filters compose the same way. Controllers that can be taken over mid-run expose `set_state_by_output(output, dt)`, which works the internal state backwards from the output the next tick must produce, so a handover does not bump.
 
 > The name is a pun — *spin* + *symphony*. Yes, it can also play music on your motor (see `examples/motor_singing`).
 
@@ -19,7 +19,7 @@ Spinphony is designed for bare-metal embedded targets: no heap allocation, `f32`
 - **Calibration & identification** — `MotorCalibrator` runs the current-offset → phase-order → encoder-zero → Rs / Ls / flux sequence automatically; each step is also available as a standalone building block in the `calibration` module
 - **Control modes** — position / velocity / current closed loop, velocity open loop, and sensorless velocity control with V/F launch and a smooth open-loop → closed-loop transition
 - **Initial position detection (IPD)** — `InitialPositionDetector` injects short voltage pulses along multiple directions at standstill, fits the `2θ` harmonic, resolves the N/S pole by magnetic-saturation asymmetry and outputs the initial rotor electrical angle
-- **Sensorless startup without V/F** — `InitialPositionDetectorSensorlessVelocity`: IPD initial angle → open-loop drag from the detected angle → smooth handoff to observer closed loop, without aligning to a fixed angle or dragging with a V/F ramp
+- **Sensorless velocity control** — `SensorlessVelocity` with selectable startup (`SensorlessStartupParam`: `Vf` V/F ramp, or `Ipd` initial-angle detection): startup → open-loop drag → bumpless handoff to observer closed loop. A speed ramp produced by 1-D interpolation (`Interpolation1D`: linear / smoothstep, or a step) drives the drag
 - **Protection & warnings** — overcurrent, over/under-voltage, over-temperature, stall, timeout and sensor-loss/numerical checks, with non-fatal `MotorWarning` telemetry and latching `MotorFault` protection (thresholds, debounce and hysteresis)
 - **Sensorless observers** — sliding-mode back-EMF observer + PLL angle observer, plus an angular velocity calculator
 - **Filters** — first-order (single-pole) low-pass filter
@@ -40,7 +40,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 | Module | Contents |
 |---|---|
 | `math` | `CoordinateTransform` (Clarke / Park transforms), `Angle` wrapping and mechanical-to-electrical angle helpers, `VoltageModulator` — SPWM / SVPWM, voltage limiting, DC-bus bias |
-| `control` | `PosVelCurrCascadeController`, `PIDController`, `OpenLoopVelocity`, `InitialPositionDetector`, `InitialPositionDetectorSensorlessVelocity`, `VoltageFrequencyLauncher`, `VoltageFrequencyLauncherSensorlessVelocity` |
+| `control` | `PosVelCurrCascadeController`, `PIDController`, `OpenLoopVelocity`, `InitialPositionDetector`, `SensorlessVelocity`, `Interpolation1D` (`InterpolationShape` linear / S-curve), `VoltageFrequencyLauncher` |
 | `calibration` | `CurrentOffsetCalibrator` (three-phase current offsets), `EncoderZeroCalibrator` (mechanical zero), `PhaseOrderDetector` (phase order), `RsEstimator` / `LsEstimator` / `FluxLinkageEstimator` |
 | `motor_runner` | `MotorRunner`, `MotorRunnerParam` / `MotorRunnerModeParam` / `MotorRunnerState`, `MotorControlMode` — runtime dispatch, lifecycle-driven output and modulation |
 | `motor_calibrator` | `MotorCalibrator`, `MotorCalibratorParam` / `MotorCalibratorInput`, `MotorCalibrationResult` — automatic current-offset → phase-order → encoder-zero → Rs → Ls → flux calibration sequence |
@@ -131,8 +131,7 @@ loop {
 | `Velocity` | Velocity → current cascade, closed loop with encoder |
 | `Current` | Dual-axis `id` / `iq` current (torque) loop |
 | `OpenLoopVelocity` | Open-loop velocity control (no feedback) |
-| `VoltageFrequencyLauncherSensorlessVelocity` | V/F launch (reusing `OpenLoopVelocity`) → cascade velocity closed loop with observer angle, smooth transition |
-| `InitialPositionDetectorSensorlessVelocity` | IPD initial position detection → open-loop drag from the detected angle (pulse voltage request during IPD) → cascade velocity closed loop with observer angle, smooth transition |
+| `SensorlessVelocity` | Selectable startup (`Vf`: V/F curve ramp; `Ipd`: initial-position detection, then open-loop drag from the detected angle) → bumpless handoff to cascade velocity closed loop with observer angle |
 
 ### About d/q Axes
 
@@ -254,11 +253,11 @@ P0 foundation items are complete; the P1 unified motor / board parameter model a
 - [x] Unified motor / board parameter model (Rs, Ls, flux, rated limits, temperature) — `MotorParam`, with electrical / torque constant and back-EMF estimates plus derived default protection thresholds and output limits
 - [ ] Field-weakening control and voltage-limit strategies
 - [ ] MTPA (maximum torque per ampere)
-- [ ] Trajectory generation: velocity ramps, trapezoidal / S-curve profiles
+- [ ] Trajectory generation: velocity ramps, trapezoidal / S-curve profiles — done: `Interpolation1D` 1-D interpolation (linear, smoothstep, zero-duration step), used by the V/F launcher and the sensorless drag ramp; remaining: trapezoidal profiles, multi-segment / acceleration-limited planning
 - [ ] Multi-turn position handling, soft limits and homing
 - [ ] Observer upgrade: Luenberger observer / flux observer, observer delay / angle compensation, parameter-mismatch robustness — done: back-EMF filter phase-lag compensation (`AngleObserver` adds `atan(ω_e·tf)` to the angle), SMO gain / boundary layer derived from the motor parameters (`SlidingModeBackEmfParam::for_motor`), parameter-mismatch regression tests (`tests/observer.rs`); remaining: Luenberger / flux observers, online Rs identification
 - [x] Initial position detection (IPD) — `InitialPositionDetector`: multi-direction pulse injection + `2θ` fit + saturation-based polarity detection
-- [x] Sensorless startup without V/F — `InitialPositionDetectorSensorlessVelocity`: IPD initial angle → open-loop drag → smooth observer closed-loop handoff
+- [x] Sensorless velocity control with selectable startup — `SensorlessVelocity` (`Vf` / `Ipd`): startup → open-loop drag → smooth observer closed-loop handoff (switch criterion: observer velocity agrees with the open-loop velocity; bumpless handover: the open-loop voltage vector is re-expressed in the observer frame and handed to the cascade via `set_state_by_output`, the angle switches to the observer angle). On hardware the handoff triggers and the loop closes, but the observer's velocity / angle accuracy at high drag current is not good enough and the loop loses sync after a few seconds — needs better Rs / Ls calibration or online identification
 - [ ] Observer and estimator verification across speed ranges
 - [ ] Current reconstruction (single / double shunt) and phase-current offset calibration
 - [ ] ADC / PWM synchronization hooks and sampling timing abstractions

@@ -6,7 +6,7 @@
 
 > **注意：** 这个库还处于非常早期的阶段 —— 当前只是一个个人兴趣驱动的项目，有空之后会继续更新 😀
 
-Spinphony 专为裸机嵌入式目标设计：无堆分配，基于 [`libm`](https://crates.io/crates/libm) 的 `f32` 数学运算，日志通过 [`defmt-or-log`](https://crates.io/crates/defmt-or-log) 门控，可选启用 `defmt` 或 `log` feature。所有组件都实现统一的 `System` trait；需要显式重置的组件额外实现 `ResetableSystem`（`reset()`），因此控制器、观测器和滤波器可以以相同的方式组合使用。
+Spinphony 专为裸机嵌入式目标设计：无堆分配，基于 [`libm`](https://crates.io/crates/libm) 的 `f32` 数学运算，日志通过 [`defmt-or-log`](https://crates.io/crates/defmt-or-log) 门控，可选启用 `defmt` 或 `log` feature。所有组件都实现统一的 `System` trait；需要显式重置的组件额外实现 `ResetableSystem`（`reset()`），因此控制器、观测器和滤波器可以以相同的方式组合使用。允许运行中被接管的控制器提供 `set_state_by_output(output, dt)`：按下一拍必须达到的输出反推内部状态，交接时输出不跳变（bumpless transfer）。
 
 > 名字是个双关 —— *spin*（旋转）+ *symphony*（交响乐）。没错，它还能让你的电机播放音乐（见 `examples/motor_singing`）。
 
@@ -19,7 +19,7 @@ Spinphony 专为裸机嵌入式目标设计：无堆分配，基于 [`libm`](htt
 - **标定与辨识** —— `MotorCalibrator` 自动串起电流零偏、相序、编码器零位、Rs / Ls / 磁链辨识；各步骤也可单独使用 `calibration` 模块中的基础组件
 - **控制模式** —— 位置 / 速度 / 电流闭环、速度开环，以及无感速度控制（V/F 启动，开环到闭环平滑切换）
 - **初始位置检测（IPD）** —— `InitialPositionDetector` 在静止时多方向注入短电压脉冲，拟合 `2θ` 谐波并由磁饱和差异区分 N / S 极，输出转子初始电角度
-- **无 V/F 的无感启动** —— `InitialPositionDetectorSensorlessVelocity`：IPD 检测初始角 → 从检测角开环强拖加速 → 平滑切换到观测器闭环，不需要先对齐到固定角度或用 V/F 曲线拖动
+- **无感速度控制** —— `SensorlessVelocity`，启动方式可选（`SensorlessStartupParam`：`Vf` V/F 斜坡，或 `Ipd` 初始位置检测）：启动 → 开环强拖 → 无扰交接到观测器闭环；强拖斜坡由一维插值（`Interpolation1D`：线性 / smoothstep，或阶跃）给定
 - **保护与告警** —— 过流、过压 / 欠压、过温、堵转、超时与传感器丢失 / 数值检查；非致命 `MotorWarning` 遥测与锁存 `MotorFault` 保护（阈值、去抖、滞回）
 - **无感观测器** —— 滑模反电动势观测器（SMO）+ 锁相环角度观测器（PLL），以及角速度计算器
 - **滤波器** —— 一阶（单极点）低通滤波器
@@ -40,7 +40,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 | 模块 | 内容 |
 |---|---|
 | `math` | `CoordinateTransform`（Clarke / Park 变换）、`Angle` 角度归一化与机械角转电角度工具、`VoltageModulator` —— SPWM / SVPWM、电压限幅、母线偏置 |
-| `control` | `PosVelCurrCascadeController`、`PIDController`、`OpenLoopVelocity`、`InitialPositionDetector`、`InitialPositionDetectorSensorlessVelocity`、`VoltageFrequencyLauncher`、`VoltageFrequencyLauncherSensorlessVelocity` |
+| `control` | `PosVelCurrCascadeController`、`PIDController`、`OpenLoopVelocity`、`InitialPositionDetector`、`SensorlessVelocity`、`Interpolation1D`（`InterpolationShape` 线性 / S 曲线）、`VoltageFrequencyLauncher` |
 | `calibration` | `CurrentOffsetCalibrator`（三相电流零偏）、`EncoderZeroCalibrator`（机械零位）、`PhaseOrderDetector`（相序）、`RsEstimator` / `LsEstimator` / `FluxLinkageEstimator` |
 | `motor_runner` | `MotorRunner`、`MotorRunnerParam` / `MotorRunnerModeParam` / `MotorRunnerState`、`MotorControlMode` —— 运行时：按模式分发、根据生命周期输出和调制 |
 | `motor_calibrator` | `MotorCalibrator`、`MotorCalibratorParam` / `MotorCalibratorInput`、`MotorCalibrationResult` —— 电流零偏 → 相序 → 编码器零位 → Rs → Ls → 磁链自动标定流程 |
@@ -131,8 +131,7 @@ loop {
 | `Velocity` | 速度 → 电流双环级联，编码器闭环 |
 | `Current` | `id` / `iq` 双轴电流（转矩）环 |
 | `OpenLoopVelocity` | 速度开环控制（无反馈） |
-| `VoltageFrequencyLauncherSensorlessVelocity` | V/F 启动（复用 `OpenLoopVelocity`）→ 级联速度闭环 + 观测器角度，平滑过渡 |
-| `InitialPositionDetectorSensorlessVelocity` | IPD 初始位置检测 → 从检测角开环强拖（IPD 阶段输出脉冲电压请求）→ 级联速度闭环 + 观测器角度，平滑过渡 |
+| `SensorlessVelocity` | 启动方式可选（`Vf`：V/F 曲线斜坡；`Ipd`：初始位置检测后从检测角开环强拖）→ 无扰交接到级联速度闭环 + 观测器角度 |
 
 ### d/q 轴说明
 
@@ -254,11 +253,11 @@ P0 地基项已完成；P1 的统一电机 / 板级参数模型与标定 / 辨�
 - [x] 统一的电机 / 板级参数模型（Rs、Ls、磁链、额定限值、温度）—— `MotorParam`，并提供电气 / 转矩常数、反电动势估算以及默认保护阈值和输出限幅的派生
 - [ ] 弱磁控制与电压限幅策略
 - [ ] MTPA（最大转矩电流比控制）
-- [ ] 轨迹生成：速度斜坡、梯形 / S 曲线规划
+- [ ] 轨迹生成：速度斜坡、梯形 / S 曲线规划 —— 已做：`Interpolation1D` 一维插值（线性、smoothstep、零时长阶跃），V/F 启动器与无感强拖斜坡都用它；待做：梯形曲线、多段 / 加速度限幅规划
 - [ ] 多圈位置处理、软限位与回零
 - [ ] 观测器升级：龙伯格观测器 / 磁链观测器、观测器延时 / 角度补偿、参数失配鲁棒性 —— 已做：反电动势滤波角度滞后补偿（`AngleObserver` 输出加 `atan(ω_e·tf)`）、SMO 增益 / 边界层按电机参数推导（`SlidingModeBackEmfParam::for_motor`）、参数失配回归测试（`tests/observer.rs`）；待做：龙伯格 / 磁链观测器、在线 Rs 辨识
 - [x] 初始位置检测（IPD）—— `InitialPositionDetector`：多方向脉冲注入 + `2θ` 拟合 + 饱和极性判定
-- [x] 不依赖 V/F 的无感启动 —— `InitialPositionDetectorSensorlessVelocity`：IPD 初始角 → 开环强拖 → 观测器闭环平滑切换
+- [x] 启动方式可选的无感速度控制 —— `SensorlessVelocity`（`Vf` / `Ipd`）：启动 → 开环强拖 → 观测器闭环平滑切换（切换判据：观测器速度与开环速度一致；无扰交接：开环电压矢量换算到观测器坐标系后经 `set_state_by_output` 交给级联、角度切到观测器角）。硬件实测：能完成切换并短暂闭环，但高电流（开环拖动）下观测器速度 / 角度精度不够，闭环几秒后失锁 —— 待 Rs / Ls 标定精度或在线辨识改善
 - [ ] 宽速域下的观测器 / 估计器验证
 - [ ] 电流重构（单 / 双电阻采样）与相电流零偏校准
 - [ ] ADC / PWM 同步钩子与采样时序抽象
