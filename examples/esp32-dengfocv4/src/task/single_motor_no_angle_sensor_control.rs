@@ -1,7 +1,10 @@
 use crate::driver::angle_encoder_as5600::AngleEncoderAs5600;
 use crate::driver::bldc_motor_2208::BldcMotor2208;
 use crate::driver::two_shunt_current_sensor_ina240a2::TwoShuntCurrentSensorIna240a2;
-use spinphony::control::voltage_frequency_launcher_sensorless_velocity::VoltageFrequencyLauncherSensorlessVelocityParam;
+use spinphony::control::sensorless_velocity::{
+	SensorlessStartupParam, SensorlessVelocityParam,
+};
+use spinphony::control::interpolation_1d::{InterpolationShape, Interpolation1DParam};
 use spinphony::domain::{Command, Measurement, MotorLifecycleControl};
 use spinphony::motor_runner::{MotorRunner, MotorRunnerModeParam, MotorRunnerParam};
 use spinphony::control::pid_controller::PIDControllerParam;
@@ -51,9 +54,19 @@ pub async fn motor_0_no_angle_sensor_control(
 			align_voltage: 0.0,
 			protection: Default::default(),
 			voltage_slew_rate: None,
-			mode: MotorRunnerModeParam::VoltageFrequencyLauncherSensorlessVelocity(
-				VoltageFrequencyLauncherSensorlessVelocityParam {
-					cascade_controller_param: PosVelCurrCascadeControllerParam {
+			mode: MotorRunnerModeParam::SensorlessVelocity(SensorlessVelocityParam {
+				startup: SensorlessStartupParam::Vf(VoltageFrequencyLauncherParam {
+					trajectory: Interpolation1DParam {
+						value_start: 0.0,
+						value_end: TARGET_VEL_RAD_S,
+						duration: 5.0,
+						shape: InterpolationShape::Linear,
+					},
+					v_f_ratio: (bldc_motor.voltage_power_supply / 2.0) / (TARGET_VEL_RAD_S),
+					voltage_boost: 0.0,
+				}),
+				switch_param: Default::default(),
+				cascade_controller_param: PosVelCurrCascadeControllerParam {
 						position_loop_pid_param: PIDControllerParam {
 							kp: 5.0,
 							ki: 0.0,
@@ -87,15 +100,8 @@ pub async fn motor_0_no_angle_sensor_control(
 						output_limiter: Default::default(),
 						loop_dividers: Default::default(),
 					},
-					voltage_frequency_launcher_param: VoltageFrequencyLauncherParam {
-						velocity_start: 0.0,
-						velocity_end: TARGET_VEL_RAD_S,
-						ramp_time: 5.0,
-						v_f_ratio: (bldc_motor.voltage_power_supply / 2.0) / (TARGET_VEL_RAD_S),
-					},
-					sensorless_velocity_param: Default::default(),
-				},
-			),
+				}
+			}),
 		}
 	);
 
