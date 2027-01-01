@@ -1,13 +1,12 @@
-use spinphony::control::initial_position_detector::{
+use spinphony::control::initial_position_detect_launcher::{
 	InitialPositionDetector, InitialPositionDetectorInput, InitialPositionDetectorParam,
 	InitialPositionStage,
 };
-use spinphony::control::initial_position_detector_sensorless_velocity::{
-	InitialPositionDetectorSensorlessVelocity, InitialPositionDetectorSensorlessVelocityInput,
-	InitialPositionDetectorSensorlessVelocityParam,
-	InitialPositionDetectorSensorlessVelocityState,
+use spinphony::control::sensorless_velocity::{
+	IpdStartupParam, SensorlessStartupParam, SensorlessSwitchParam, SensorlessVelocity,
+	SensorlessVelocityInput, SensorlessVelocityParam, SensorlessVelocityState,
 };
-use spinphony::control::voltage_frequency_launcher_sensorless_velocity::SensorlessVelocityParam;
+use spinphony::control::interpolation_1d::{InterpolationShape, Interpolation1DParam};
 use spinphony::core::system::{ResetableSystem, System};
 use spinphony::domain::MotorParam;
 use spinphony::math::angle::Angle;
@@ -174,32 +173,37 @@ fn initial_position_detector_handles_negative_angle_wrap() {
 }
 
 #[test]
-fn ipd_sensorless_velocity_starts_from_detected_angle() {
+fn ipd_sensorless_value_starts_from_detected_angle() {
 	let theta_rotor = 1.1;
 	let motor = motor_param();
 
-	let param = InitialPositionDetectorSensorlessVelocityParam {
+	let param = SensorlessVelocityParam {
+		pole_pairs: motor.pole_pairs,
 		cascade_controller_param: Default::default(),
-		initial_position_detector_param: ipd_param(),
-		sensorless_velocity_param: SensorlessVelocityParam {
-			theta_err_limit: 0.05,
-			uq_err_limit: 0.005,
-			blend_time: 0.1,
+		startup: SensorlessStartupParam::Ipd(IpdStartupParam {
+			initial_position_detector_param: ipd_param(),
+			open_loop_voltage: 1.0,
+			trajectory: Interpolation1DParam {
+				value_start: 0.0,
+				value_end: 0.0,
+				// 斜坡未走完 -> 不会马上切闭环，便于断言开环阶段从 IPD 角度起步
+				duration: 1.0,
+				shape: InterpolationShape::Linear,
+			},
+		}),
+		switch_param: SensorlessSwitchParam {
+			velocity_err_limit: 0.05,
+			switch_filter_tf: 0.0,
 		},
-		open_loop_voltage: 1.0,
-		open_loop_velocity_start: 0.0,
-		open_loop_velocity_end: 0.0,
-		open_loop_ramp_time: 0.0,
 	};
-	let mut controller =
-		InitialPositionDetectorSensorlessVelocity::new(motor.pole_pairs, param);
+	let mut controller = SensorlessVelocity::new(param);
 	let mut plant = SalientRlStandstill::new(theta_rotor);
 	let modulator = VoltageModulator::new(motor.nominal_bus_voltage);
 
 	let dt = 1e-4;
 	let mut finished_ipd = false;
 	for _ in 0..5000 {
-		controller.set_input(InitialPositionDetectorSensorlessVelocityInput {
+		controller.set_input(SensorlessVelocityInput {
 			position_meas: 0.0,
 			velocity_ref: 0.0,
 			velocity_meas: 0.0,
@@ -211,7 +215,7 @@ fn ipd_sensorless_velocity_starts_from_detected_angle() {
 		let (ua, ub, uc) = modulator.svpwm_with_vbus_bias(output.ud, output.uq, output.theta);
 		plant.step(dt, ua, ub, uc);
 
-		if controller.state() != InitialPositionDetectorSensorlessVelocityState::InitialPosition {
+		if controller.state() != SensorlessVelocityState::InitialPosition {
 			finished_ipd = true;
 			break;
 		}
@@ -219,11 +223,11 @@ fn ipd_sensorless_velocity_starts_from_detected_angle() {
 	assert!(finished_ipd);
 	assert_eq!(
 		controller.state(),
-		InitialPositionDetectorSensorlessVelocityState::OpenLoop
+		SensorlessVelocityState::OpenLoop
 	);
 
 	// 开环第一拍：电压矢量应从 IPD 检测到的电角度开始
-	controller.set_input(InitialPositionDetectorSensorlessVelocityInput {
+	controller.set_input(SensorlessVelocityInput {
 		position_meas: 0.0,
 		velocity_ref: 0.0,
 		velocity_meas: 0.0,
@@ -234,7 +238,7 @@ fn ipd_sensorless_velocity_starts_from_detected_angle() {
 	let output = controller.output();
 	assert_eq!(
 		controller.state(),
-		InitialPositionDetectorSensorlessVelocityState::OpenLoop
+		SensorlessVelocityState::OpenLoop
 	);
 	assert!(
 		Angle::diff(output.theta, theta_rotor).abs() < 0.25,

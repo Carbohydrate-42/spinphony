@@ -14,22 +14,17 @@ pub use calibration::{
 	CurrentOffsetCalibrator, EncoderZeroCalibrator, FluxLinkageEstimator, LsEstimator, PhaseOrder,
 	PhaseOrderDetector, RsEstimator,
 };
-pub use control::initial_position_detector::{
+pub use control::initial_position_detect_launcher::{
 	InitialPositionDetector, InitialPositionDetectorInput, InitialPositionDetectorOutput,
 	InitialPositionDetectorParam, InitialPositionStage,
 };
-pub use control::initial_position_detector_sensorless_velocity::{
-	InitialPositionDetectorSensorlessVelocity, InitialPositionDetectorSensorlessVelocityInput,
-	InitialPositionDetectorSensorlessVelocityOutput,
-	InitialPositionDetectorSensorlessVelocityParam,
-	InitialPositionDetectorSensorlessVelocityState,
+pub use control::sensorless_velocity::{
+	IpdStartupParam, SensorlessStartupParam, SensorlessSwitchParam, SensorlessVelocity,
+	SensorlessVelocityInput, SensorlessVelocityOutput, SensorlessVelocityParam,
+	SensorlessVelocityState,
 };
-pub use control::voltage_frequency_launcher_sensorless_velocity::{
-	SensorlessVelocityParam, SensorlessVelocityState,
-	VoltageFrequencyLauncherSensorlessVelocity,
-	VoltageFrequencyLauncherSensorlessVelocityInput,
-	VoltageFrequencyLauncherSensorlessVelocityOutput,
-	VoltageFrequencyLauncherSensorlessVelocityParam,
+pub use control::interpolation_1d::{
+	InterpolationShape, Interpolation1D, Interpolation1DParam,
 };
 pub use domain::{
 	Command, Measurement, MotorFault, MotorLifecycle, MotorLifecycleControl, MotorParam,

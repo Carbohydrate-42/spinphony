@@ -9,6 +9,9 @@
 //!
 //! 输出与其他控制块一致，是配合 `VoltageModulator` 使用的 `(ud, uq, theta)` 电压请求：
 //! 脉冲期间 `ud = pulse_voltage`、`theta` 为注入方向电角度，衰减 / 完成阶段为零电压。
+//!
+//! 无感启动里，它作为 [`crate::control::sensorless_velocity::SensorlessVelocity`] 的
+//! IPD 启动阶段（`SensorlessStartupParam::Ipd`）使用：检测完成后从检测角开始开环强拖。
 
 use crate::core::system::{ResetableSystem, System};
 use crate::domain::MotorParam;

@@ -1,6 +1,6 @@
 //! 依次跑一遍 MotorControlMode 的全部 6 个模式，用于在硬件上观察各模式效果：
 //! Current -> Velocity -> Position -> OpenLoopVelocity
-//! -> VoltageFrequencyLauncherSensorlessVelocity -> InitialPositionDetectorSensorlessVelocity。
+//! -> SensorlessVelocity(V/F 启动) -> SensorlessVelocity(IPD 启动)。
 //!
 //! 每个模式结束后会 stop 并留一段 Idle（零矢量短路制动），再切换到下一个模式。
 //! 无感模式用 `AngleObserver`（SMO + PLL）估计角度/速度，`Measurement.position/velocity`
@@ -18,16 +18,16 @@ use embassy_stm32::peripherals::{ADC1, PA3, PA4, PA6, TIM1};
 use embassy_stm32::Peri;
 use embassy_time::{Duration, Instant, Ticker, Timer};
 use spinphony::calibration::PhaseOrder;
-use spinphony::control::initial_position_detector::InitialPositionDetectorParam;
-use spinphony::control::initial_position_detector_sensorless_velocity::InitialPositionDetectorSensorlessVelocityParam;
+use spinphony::control::initial_position_detect_launcher::InitialPositionDetectorParam;
 use spinphony::control::pid_controller::PIDControllerParam;
 use spinphony::control::pos_vel_curr_cascade_controller::{
 	LoopDividers, PosVelCurrCascadeControllerParam, TripleLoopOutputLimiter,
 };
-use spinphony::control::voltage_frequency_launcher::VoltageFrequencyLauncherParam;
-use spinphony::control::voltage_frequency_launcher_sensorless_velocity::{
-	SensorlessVelocityParam, VoltageFrequencyLauncherSensorlessVelocityParam,
+use spinphony::control::sensorless_velocity::{
+	IpdStartupParam, SensorlessStartupParam, SensorlessSwitchParam, SensorlessVelocityParam,
 };
+use spinphony::control::interpolation_1d::{InterpolationShape, Interpolation1DParam};
+use spinphony::control::voltage_frequency_launcher::VoltageFrequencyLauncherParam;
 use spinphony::core::frequency_divider::FrequencyDivider;
 use spinphony::core::system::{ResetableSystem, System};
 use spinphony::domain::{Command, Measurement, MotorLifecycleControl, MotorParam};
@@ -158,27 +158,13 @@ fn cascade_param() -> PosVelCurrCascadeControllerParam {
 	}
 }
 
-fn sensorless_velocity_param() -> SensorlessVelocityParam {
-	// 观测器角度与开环磁场角存在偏差（对齐/参数/死区），用较紧的阈值保证切换时电压连续。
-	SensorlessVelocityParam {
-		theta_err_limit: 1.5,
-		uq_err_limit: 0.5,
-		blend_time: 0.5,
+fn switch_param() -> SensorlessSwitchParam {
+	// 切换判据：强拖轨迹走完，且观测器速度与开环速度一致
+	// （100 ms 低通后的偏差 ≤ 3 rad/s）时无扰交接给级联闭环。
+	SensorlessSwitchParam {
+		velocity_err_limit: 3.0,
+		switch_filter_tf: 0.1,
 	}
-}
-
-/// 无感模式闭环部分用更保守的限幅：开环拖动期间内部级联也在跑，避免其电压/电流冲高。
-fn sensorless_cascade_param() -> PosVelCurrCascadeControllerParam {
-	let mut param = cascade_param();
-	param.velocity_loop_pid_param.output_limit = Some(0.4);
-	param.velocity_loop_pid_param.integral_limit = Some(0.4);
-	param.current_d_loop_pid_param.output_limit = Some(2.0);
-	param.current_q_loop_pid_param.output_limit = Some(2.0);
-	param.current_d_loop_pid_param.integral_limit = Some(1.0);
-	param.current_q_loop_pid_param.integral_limit = Some(1.0);
-	param.output_limiter.max_torque_current = Some(0.4);
-	param.output_limiter.max_current = Some(0.4);
-	param
 }
 
 fn mode_param(phase: Phase, motor_param: MotorParam) -> MotorRunnerModeParam {
@@ -188,23 +174,29 @@ fn mode_param(phase: Phase, motor_param: MotorParam) -> MotorRunnerModeParam {
 		Phase::Position => MotorRunnerModeParam::Position(cascade_param()),
 		Phase::OpenLoop => MotorRunnerModeParam::OpenLoopVelocity,
 		Phase::VfSensorless => {
-			MotorRunnerModeParam::VoltageFrequencyLauncherSensorlessVelocity(
-				VoltageFrequencyLauncherSensorlessVelocityParam {
-					cascade_controller_param: sensorless_cascade_param(),
-					voltage_frequency_launcher_param: VoltageFrequencyLauncherParam {
-						velocity_start: 0.0,
-						velocity_end: TARGET_VEL_RAD_S,
-						ramp_time: 4.0,
-						v_f_ratio: 0.04,
+			MotorRunnerModeParam::SensorlessVelocity(SensorlessVelocityParam {
+				pole_pairs: motor_param.pole_pairs,
+				cascade_controller_param: cascade_param(),
+				startup: SensorlessStartupParam::Vf(VoltageFrequencyLauncherParam {
+					trajectory: Interpolation1DParam {
+						value_start: 0.0,
+						value_end: TARGET_VEL_RAD_S,
+						duration: 4.0,
+						shape: InterpolationShape::Linear,
 					},
-					sensorless_velocity_param: sensorless_velocity_param(),
-				},
-			)
+					// uq = 0.4 + 0.019 * v：低速靠 boost 保证拖动力矩，30 rad/s 时 0.97 V
+					// （反电动势 0.55 V），拖动电流约 0.6 A，观测器角度误差小
+					v_f_ratio: 0.019,
+					voltage_boost: 0.4,
+				}),
+				switch_param: switch_param(),
+			})
 		}
 		Phase::IpdSensorless => {
-			MotorRunnerModeParam::InitialPositionDetectorSensorlessVelocity(
-				InitialPositionDetectorSensorlessVelocityParam {
-					cascade_controller_param: sensorless_cascade_param(),
+			MotorRunnerModeParam::SensorlessVelocity(SensorlessVelocityParam {
+				pole_pairs: motor_param.pole_pairs,
+				cascade_controller_param: cascade_param(),
+				startup: SensorlessStartupParam::Ipd(IpdStartupParam {
 					initial_position_detector_param: InitialPositionDetectorParam {
 						motor: motor_param,
 						pulse_voltage: 1.0,
@@ -213,13 +205,16 @@ fn mode_param(phase: Phase, motor_param: MotorParam) -> MotorRunnerModeParam {
 						sample_count: 6,
 						invert_polarity: false,
 					},
-					sensorless_velocity_param: sensorless_velocity_param(),
 					open_loop_voltage: 1.0,
-					open_loop_velocity_start: 2.0,
-					open_loop_velocity_end: TARGET_VEL_RAD_S,
-					open_loop_ramp_time: 4.0,
-				},
-			)
+					trajectory: Interpolation1DParam {
+						value_start: 2.0,
+						value_end: TARGET_VEL_RAD_S,
+						duration: 4.0,
+						shape: InterpolationShape::Linear,
+					},
+				}),
+				switch_param: switch_param(),
+			})
 		}
 		_ => MotorRunnerModeParam::OpenLoopVelocity,
 	}
@@ -343,22 +338,26 @@ pub async fn all_modes_task(
 	);
 
 	// part 3. angle observer (SMO + PLL) for sensorless modes
-	// 校准出来的 Rs 受死区/采样影响偏大（0.6~1.0Ω），SMO 先用电机铭牌参数；
-	// smo_h / smo_limit 由电机参数推导（保证滑模可达条件），角度滱后由 AngleObserver 补偿。
-	let mut angle_observer = AngleObserver::new(AngleObserverParam {
-		sliding_mode_back_emf_param: SlidingModeBackEmfParam::for_motor(
-			&motor_param,
-			0.001,
-		),
-		phase_lock_loop_angle_observer_param: PhaseLockLoopAngleObserverParam {
-			pid_param: PIDControllerParam {
-				kp: 521.0,
-				ki: 40000.0,
-				kd: 0.0,
-				output_limit: Some(2000.0),
-				integral_limit: Some(2000.0),
-			},
-			lpf_tf: 0.0008,
+		// smo_h / smo_limit 由电机参数推导（保证滑模可达条件）；反电动势低通取 3 ms
+		// （ADC 电流噪声被 SMO 增益放大，实测 1 ms 时速度估计纹波 ±5 rad/s），角度滞后
+		// 由 AngleObserver 的 atan(ω_e·tf) 补偿，所以可以放心加大滤波。
+		let mut angle_observer = AngleObserver::new(AngleObserverParam {
+			sliding_mode_back_emf_param: SlidingModeBackEmfParam::for_motor(
+				&motor_param,
+				0.003,
+			),
+			phase_lock_loop_angle_observer_param: PhaseLockLoopAngleObserverParam {
+				// 速度输出 = PLL 的 PID 对 e_d 的直接放大：kp 大时 e_d 残纹会被放大成
+				// 速度纹波（实测 kp=521 时 ±5 rad/s），无感速度环受不了。
+				// kp=200 / ki=8000：ωn≈63 rad/s（|E|=0.5 V），阻尼 ≈0.8。
+				pid_param: PIDControllerParam {
+					kp: 200.0,
+					ki: 8000.0,
+					kd: 0.0,
+					output_limit: Some(2000.0),
+					integral_limit: Some(2000.0),
+				},
+				lpf_tf: 0.002,
 		},
 	});
 

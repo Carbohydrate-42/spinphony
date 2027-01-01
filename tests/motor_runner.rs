@@ -1,5 +1,8 @@
 use spinphony::control::pid_controller::PIDControllerParam;
 use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerParam;
+use spinphony::control::sensorless_velocity::{
+	IpdStartupParam, SensorlessStartupParam, SensorlessVelocityParam,
+};
 use spinphony::core::system::{ResetableSystem, System};
 use spinphony::domain::{
 	Command, Measurement, MotorFault, MotorLifecycle, MotorLifecycleControl, MotorParam,
@@ -163,12 +166,12 @@ fn motor_runner_sensorless_mode_uses_mode_specific_param() {
 		align_voltage: 0.0,
 		protection: Default::default(),
 		voltage_slew_rate: None,
-		mode: MotorRunnerModeParam::VoltageFrequencyLauncherSensorlessVelocity(Default::default()),
+		mode: MotorRunnerModeParam::SensorlessVelocity(SensorlessVelocityParam {
+			startup: SensorlessStartupParam::Vf(Default::default()),
+			..Default::default()
+		}),
 	});
-	assert_eq!(
-		mc.mode(),
-		MotorControlMode::VoltageFrequencyLauncherSensorlessVelocity
-	);
+	assert_eq!(mc.mode(), MotorControlMode::SensorlessVelocity);
 
 	mc.set_command(Command::for_velocity(1.0));
 	mc.set_measurement(Measurement::default());
@@ -191,12 +194,12 @@ fn motor_runner_ipd_sensorless_mode_uses_mode_specific_param() {
 		align_voltage: 0.0,
 		protection: Default::default(),
 		voltage_slew_rate: None,
-		mode: MotorRunnerModeParam::InitialPositionDetectorSensorlessVelocity(Default::default()),
+		mode: MotorRunnerModeParam::SensorlessVelocity(SensorlessVelocityParam {
+			startup: SensorlessStartupParam::Ipd(IpdStartupParam::default()),
+			..Default::default()
+		}),
 	});
-	assert_eq!(
-		mc.mode(),
-		MotorControlMode::InitialPositionDetectorSensorlessVelocity
-	);
+	assert_eq!(mc.mode(), MotorControlMode::SensorlessVelocity);
 
 	mc.set_command(Command::for_velocity(1.0));
 	mc.set_measurement(Measurement::default());

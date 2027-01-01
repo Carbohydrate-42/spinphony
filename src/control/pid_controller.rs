@@ -77,7 +77,6 @@ impl PIDController {
 			output
 		}
 	}
-
 }
 
 impl System for PIDController {
@@ -146,5 +145,37 @@ impl ResetableSystem for PIDController {
 		self.state.prev_error = 0.0;
 		self.state.output = 0.0;
 		self.state.derivative_initialized = false;
+	}
+}
+
+impl PIDController {
+	/// 按输出设置内部状态：按下一拍要达到的输出 `output` 反推积分项，使随后用同一 `dt` 的
+	/// `update(dt)` 输出就等于 `output`；同时把微分历史对齐到当前误差（`set_input`
+	/// 给入的值），避免微分冲击。用于无扰切换，调用前须先 `set_input`。
+	///
+	/// `ki == 0` 时积分项无法承担任意输出，只对齐微分历史并返回 `false`。
+	pub fn set_state_by_output(&mut self, output: f32, dt: f32) -> bool {
+		let error = self.input;
+		self.state.prev_error = error;
+		self.state.derivative_initialized = true;
+
+		let ki = self.param.ki;
+		if ki.abs() < f32::EPSILON {
+			self.state.output = self.clamp_output(output);
+			return false;
+		}
+
+		let output = self.clamp_output(output);
+		// update() 先积分再算输出：积分项会多出 `error * dt`
+		let mut integral = (output - self.compute_p(error)) / ki - error * dt;
+
+		if let Some(limit) = self.param.integral_limit {
+			let max_integral = limit.abs() / ki.abs();
+			integral = integral.clamp(-max_integral, max_integral);
+		}
+
+		self.state.integral = integral;
+		self.state.output = output;
+		true
 	}
 }

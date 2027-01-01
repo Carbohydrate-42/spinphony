@@ -19,6 +19,7 @@ use crate::calibration::{
 use crate::control::open_loop_velocity::{
     OpenLoopVelocity, OpenLoopVelocityInput, OpenLoopVelocityParam,
 };
+use crate::control::interpolation_1d::{InterpolationShape, Interpolation1DParam};
 use crate::control::voltage_frequency_launcher::{
     VoltageFrequencyLauncher, VoltageFrequencyLauncherParam,
 };
@@ -231,10 +232,14 @@ impl MotorCalibrator {
                 ));
                 self.voltage_frequency_launcher =
                     VoltageFrequencyLauncher::new(VoltageFrequencyLauncherParam {
-                        velocity_start: 0.0,
-                        velocity_end: self.param.flux_velocity,
-                        ramp_time: self.param.flux_ramp_time,
+                        trajectory: Interpolation1DParam {
+                            value_start: 0.0,
+                            value_end: self.param.flux_velocity,
+                            duration: self.param.flux_ramp_time,
+                            shape: InterpolationShape::Linear,
+                        },
                         v_f_ratio: self.param.flux_v_f_ratio,
+                        voltage_boost: 0.0,
                     });
                 self.voltage_frequency_launcher.launch();
                 self.open_loop_velocity.reset();

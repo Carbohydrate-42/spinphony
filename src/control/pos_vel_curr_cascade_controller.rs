@@ -249,6 +249,36 @@ impl PosVelCurrCascadeController {
 	pub fn mode(&self) -> CascadeMode {
 		self.mode
 	}
+
+	/// 按输出设置内部状态：按当前输入逐级算出参考，再按下一拍要达到的输出 `output` 反推
+	/// 各级 PID 的内部状态，使随后用同一 `dt` 的 `update(dt)` 的输出就等于 `output`
+	/// —— 速度环输出等于当前实测 `iq`（电流环误差为 0），d / q 电流环输出等于给定
+	/// `(ud, uq)`，用于从开环（或外部电压源）无扰接管到速度闭环：切换瞬间不产生
+	/// 电压 / 电流跳变。调用前须先用 `set_input` 给入下一拍的输入。
+	///
+	/// `CascadeMode::Velocity` 下含义完整；`ki == 0` 的环无法承担任意输出，此时返回
+	/// `false`。
+	pub fn set_state_by_output(&mut self, output: PosVelCurrCascadeControllerOutput, dt: f32) -> bool {
+		let id_meas = self.input.current_d_meas;
+		let iq_meas = self.input.current_q_meas;
+
+		let velocity_ref = self.output_limiter.limit_velocity(self.input.velocity_ref);
+		let (d_ref, q_ref) = self
+			.output_limiter
+			.limit_current(self.input.current_d_ref, iq_meas);
+
+		self.velocity_loop_pid
+			.set_input(velocity_ref - self.input.velocity_meas);
+		self.current_d_loop_pid.set_input(d_ref - id_meas);
+		self.current_q_loop_pid.set_input(q_ref - iq_meas);
+
+		let mut ok = self.velocity_loop_pid.set_state_by_output(q_ref, dt);
+		ok &= self.current_d_loop_pid.set_state_by_output(output.ud, dt);
+		ok &= self.current_q_loop_pid.set_state_by_output(output.uq, dt);
+
+		self.state.output = output;
+		ok
+	}
 }
 
 impl System for PosVelCurrCascadeController {
