@@ -9,13 +9,7 @@ use embassy_time::Timer;
 #[task]
 pub async fn triple_shunt_current_task(
 	mut triple_shunt_current_sensor:
-	TripleShuntCurrentSensorAmc1200sdubr<
-		'static,
-		ADC1,
-		Peri<'static, PA3>,
-		Peri<'static, PA4>,
-		Peri<'static, PA6>
-	>
+	TripleShuntCurrentSensorAmc1200sdubr<'static, ADC1>
 ) {
 	let (
 		offset_iu,

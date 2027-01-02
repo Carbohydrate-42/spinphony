@@ -27,6 +27,7 @@ use embassy_stm32::peripherals::{ADC1, TIM3};
 use embassy_stm32::time::{hz, khz, mhz};
 use embassy_stm32::timer::complementary_pwm::{ComplementaryPwm, ComplementaryPwmPin};
 use embassy_stm32::timer::input_capture::{CapturePin, InputCapture};
+use embassy_stm32::pac::timer::vals::Mms2;
 use embassy_stm32::timer::low_level::CountingMode;
 use embassy_stm32::timer::qei::{Config, Qei, QeiMode};
 use embassy_stm32::timer::simple_pwm::PwmPin;
@@ -229,6 +230,9 @@ async fn main(_spawner: Spawner) {
 		CountingMode::CenterAlignedBothInterrupts,
 	);
 	complementary_pwm.set_dead_time(100);
+	// ADC 采样同步：TRGO2 输出 update 事件（中心对齐波峰 / 波谷各一次，25 µs），
+	// 电流采样驱动把它当成注入序列的触发源（见 enable_synchronized_sampling）。
+	complementary_pwm.set_mms2(Mms2::UPDATE);
 	complementary_pwm.enable(Channel::Ch1);
 	complementary_pwm.enable(Channel::Ch2);
 	complementary_pwm.enable(Channel::Ch3);
@@ -250,22 +254,22 @@ async fn main(_spawner: Spawner) {
 	));
 
 	_spawner.spawn(unwrap!(
-		sensored_control_task(
-			motor_1_enable,
-			pmsm_motor,
-			optical_electricity_encoder,
-			triple_shunt_current_sensor
-		)
+	sensored_control_task(
+	motor_1_enable,
+	pmsm_motor,
+	optical_electricity_encoder,
+	triple_shunt_current_sensor
+	)
 	));
 
 	// 无感示例：同一组外设只能给一个任务，切换时把上面这段 spawn 注释掉
 	// _spawner.spawn(unwrap!(
-	// 	sensorless_control_task(
-	// 		motor_1_enable,
-	// 		pmsm_motor,
-	// 		optical_electricity_encoder,
-	// 		triple_shunt_current_sensor
-	// 	)
+	// sensorless_control_task(
+	// motor_1_enable,
+	// pmsm_motor,
+	// optical_electricity_encoder,
+	// triple_shunt_current_sensor
+	// )
 	// ));
 
 	// _spawner.spawn(unwrap!(

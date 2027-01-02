@@ -24,11 +24,14 @@ use spinphony::control::pos_vel_curr_cascade_controller::{
 use spinphony::core::frequency_divider::FrequencyDivider;
 use spinphony::core::system::System;
 use spinphony::domain::MotorParam;
-use spinphony::filter::low_pass_1_pole::LowPass1PoleParam;
+use spinphony::math::angle::Angle;
+use spinphony::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
 use spinphony::motor_calibrator::{MotorCalibrator, MotorCalibratorInput, MotorCalibratorParam};
-use spinphony::observer::angular_velocity_calculator::{
-	AngularVelocityCalculator, AngularVelocityCalculatorParam,
-};
+
+/// 逆变器死区 / 管压降造成的每相电压误差 /V：
+/// 死区 0.42 µs（DTG=100 @ 240 MHz TIM1）、PWM 20 kHz、母线 24 V
+/// → `24 V · 0.42 µs / 50 µs ≈ 0.20 V`
+pub const DEAD_TIME_VOLTAGE: f32 = 0.20;
 
 /// 调好的三环级联参数（控制周期 10 kHz）
 pub fn cascade_param() -> PosVelCurrCascadeControllerParam {
@@ -91,22 +94,26 @@ pub fn cascade_param() -> PosVelCurrCascadeControllerParam {
 /// 15.7 rad/s，噪声只能靠 50 ms 低通压住，而 50 ms 相位滞后会把速度环 / 位置环拖垮
 /// （实测位置环 1 rad 阶跃 4 s 只走一半、还留 0.39 rad 静差）。
 /// 这里按速度环速率做窗口差分（每 10 拍 = 1 ms 一次，量化 → 0.79 rad/s），再配 1 ms
-/// 轻滤波；两次更新之间输出保持不变。
+/// 轻滤波；两次更新之间输出保持不变。一个窗口都还没走完时不输出（避免拿 0 当上一次角度）。
 pub struct EncoderVelocityEstimator {
-	calculator: AngularVelocityCalculator,
+	lpf: LowPass1Pole,
 	div: FrequencyDivider,
 	dt_sum: f32,
+	prev: f32,
+	velocity: f32,
+	primed: bool,
 }
 
 impl EncoderVelocityEstimator {
 	/// `div`：窗口分频（与速度环分频一致，10 kHz / 10 = 1 kHz）
 	pub fn new(div: u32, lpf_tf: f32) -> Self {
 		Self {
-			calculator: AngularVelocityCalculator::new(AngularVelocityCalculatorParam {
-				low_pass1_pole_param: LowPass1PoleParam { tf: lpf_tf },
-			}),
+			lpf: LowPass1Pole::new(LowPass1PoleParam { tf: lpf_tf }),
 			div: FrequencyDivider::new(div),
 			dt_sum: 0.0,
+			prev: 0.0,
+			velocity: 0.0,
+			primed: false,
 		}
 	}
 
@@ -114,11 +121,17 @@ impl EncoderVelocityEstimator {
 	pub fn update(&mut self, position: f32, dt: f32) -> f32 {
 		self.dt_sum += dt;
 		if self.div.tick() {
-			self.calculator.set_input(position);
-			self.calculator.update(self.dt_sum);
+			if self.primed && self.dt_sum > 0.0 {
+				let raw = Angle::diff(position, self.prev) / self.dt_sum;
+				self.lpf.set_input(raw);
+				self.lpf.update(self.dt_sum);
+				self.velocity = self.lpf.output();
+			}
+			self.prev = position;
 			self.dt_sum = 0.0;
+			self.primed = true;
 		}
-		self.calculator.output()
+		self.velocity
 	}
 }
 
@@ -132,13 +145,7 @@ pub struct MotorBringup {
 pub async fn calibrate(
 	pmsm_motor: &mut PmsmMotor42JSF840AS10008<'static, TIM1>,
 	optical_electricity_encoder: &EncoderSensor,
-	triple_shunt_current_sensor: &mut TripleShuntCurrentSensorAmc1200sdubr<
-		'static,
-		ADC1,
-		Peri<'static, PA3>,
-		Peri<'static, PA4>,
-		Peri<'static, PA6>,
-	>,
+	triple_shunt_current_sensor: &mut TripleShuntCurrentSensorAmc1200sdubr<'static, ADC1>,
 ) -> MotorBringup {
 	// part 1. current sensor init
 	let (offset_iu, offset_iv, offset_iw) =
@@ -147,6 +154,13 @@ pub async fn calibrate(
 		"Current offsets: iu: {}, iv: {}, iw: {}",
 		offset_iu, offset_iv, offset_iw
 	);
+
+	// 零偏校好后，后面的采样全部走 TIM1_TRGO2 触发的注入序列（与 PWM 同步、固定在
+	// 零矢量中心）；标定期间再关掉相电流低通，让 Ls 辨识拿到的 di/dt 不带滤波器相位滞后。
+	if !triple_shunt_current_sensor.enable_synchronized_sampling(SampleTime::CYCLES8_5) {
+		info!("TIM1_TRGO2 没触发到 ADC，仍用软件触发采样");
+	}
+	triple_shunt_current_sensor.set_filter_enabled(false);
 
 	// part 2. motor calibration
 	let mut motor_param = pmsm_motor.motor_param();
@@ -161,6 +175,7 @@ pub async fn calibrate(
 		flux_ramp_time: 1.0,
 		flux_v_f_ratio: 0.05,
 		flux_settle_time: 0.5,
+		dead_time_voltage: DEAD_TIME_VOLTAGE,
 		..Default::default()
 	});
 	let mut velocity_estimator = EncoderVelocityEstimator::new(10, 0.001);
@@ -206,6 +221,8 @@ pub async fn calibrate(
 		Some(PhaseOrder::Reversed) => 2,
 		_ => 0,
 	};
+	// 标定结束，恢复正常控制用的相电流低通
+	triple_shunt_current_sensor.set_filter_enabled(true);
 	info!(
 		"calibration done: zero={}, rs={}, ls={}, flux={}, phase_order={}",
 		calibration.zero_position_angle,

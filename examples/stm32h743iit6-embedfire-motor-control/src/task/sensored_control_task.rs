@@ -111,13 +111,7 @@ pub async fn sensored_control_task(
 	mut motor_1_enable: Output<'static>,
 	mut pmsm_motor: PmsmMotor42JSF840AS10008<'static, TIM1>,
 	optical_electricity_encoder: EncoderSensor,
-	mut triple_shunt_current_sensor: TripleShuntCurrentSensorAmc1200sdubr<
-		'static,
-		ADC1,
-		Peri<'static, PA3>,
-		Peri<'static, PA4>,
-		Peri<'static, PA6>,
-	>,
+	mut triple_shunt_current_sensor: TripleShuntCurrentSensorAmc1200sdubr<'static, ADC1>,
 ) {
 	info!("after 3 secs, motor will be enable");
 	Timer::after_secs(3).await;

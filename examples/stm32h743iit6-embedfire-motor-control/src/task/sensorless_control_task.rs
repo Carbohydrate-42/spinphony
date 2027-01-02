@@ -16,7 +16,7 @@
 use crate::driver::optical_electricity_encoder::EncoderSensor;
 use crate::driver::pmsm_motor_42jsf840as10008::PmsmMotor42JSF840AS10008;
 use crate::driver::triple_shunt_current_sensor_amc1200sdubr::TripleShuntCurrentSensorAmc1200sdubr;
-use crate::task::motor_bringup::{calibrate, cascade_param, EncoderVelocityEstimator};
+use crate::task::motor_bringup::{calibrate, cascade_param, EncoderVelocityEstimator, DEAD_TIME_VOLTAGE};
 use core::f32::consts::PI;
 use defmt::{debug, info};
 use embassy_executor::task;
@@ -27,7 +27,7 @@ use embassy_stm32::Peri;
 use embassy_time::{Duration, Instant, Ticker, Timer};
 use spinphony::control::initial_position_detect_launcher::InitialPositionDetectorParam;
 use spinphony::control::interpolation_1d::{Interpolation1DParam, InterpolationShape};
-use spinphony::control::pid_controller::PIDControllerParam;
+use spinphony::control::pos_vel_curr_cascade_controller::PosVelCurrCascadeControllerParam;
 use spinphony::control::sensorless_velocity::{
 	IpdStartupParam, SensorlessStartupParam, SensorlessSwitchParam, SensorlessVelocityParam,
 };
@@ -37,6 +37,7 @@ use spinphony::core::system::{ResetableSystem, System};
 use spinphony::domain::{Command, Measurement, MotorLifecycleControl, MotorParam};
 use spinphony::math::angle::Angle;
 use spinphony::math::coordinate_transform::CoordinateTransform;
+use spinphony::math::voltage_modulator::VoltageModulator;
 use spinphony::motor_runner::{MotorRunner, MotorRunnerModeParam, MotorRunnerParam};
 use spinphony::observer::angle_observer::{AngleObserver, AngleObserverParam};
 use spinphony::observer::phase_lock_loop_angle_observer::PhaseLockLoopAngleObserverParam;
@@ -101,12 +102,47 @@ impl Phase {
 	}
 }
 
+/// 无感闭环用的级联参数：速度环比有感慢（观测器速度里带纹波，0.02 的 kp 会把纹波
+/// 放大成 iq 抖动）。
+///
+/// 实测（同步采样之后）提到 0.01/0.5、PLL 从 12 Hz 提到 20 Hz、反电动势低通从
+/// 4 ms 降到 2 ms 时闭环反而振荡（`ve` 摆到 10~46 rad/s，`|te|` 到 0.67 rad），
+/// 说明瓶颈是 PLL 与速度环的相位滞后，而不是电流噪声，所以保持这一组。
+fn sensorless_cascade_param() -> PosVelCurrCascadeControllerParam {
+	let mut param = cascade_param();
+	param.velocity_loop_pid_param.kp = 0.005;
+	param.velocity_loop_pid_param.ki = 0.3;
+	param
+}
+
+/// 强拖用的 V/F 曲线（`uq = voltage_boost + v_f_ratio · ω`）。
+///
+/// 斜率不能取得太贴反电动势系数 `p·ψ_f`（实测 ≈ 0.024）：逆变器死区误差要吃掉
+/// ~0.2 V 的拖动余量，boost 留小了一拖动就丢步（仿真里注入 0.2 V 死区误差直接能
+/// 复现）。这里保持 0.019 + 0.4 V 的“斜率略低、截距略高”组合，实测拖动段电流
+/// `id ≈ 0.5~0.8 A`，观测器角误差约 -0.23 rad。
+fn vf_launcher_param() -> VoltageFrequencyLauncherParam {
+	VoltageFrequencyLauncherParam {
+		trajectory: Interpolation1DParam {
+			value_start: 0.0,
+			value_end: TARGET_VEL_RAD_S,
+			duration: 4.0,
+			shape: InterpolationShape::Linear,
+		},
+		v_f_ratio: 0.019,
+		voltage_boost: 0.4,
+	}
+}
+
 fn switch_param() -> SensorlessSwitchParam {
 	// 切换判据：强拖轨迹走完，且观测器速度与开环速度一致
 	// （100 ms 低通后的偏差 ≤ 3 rad/s）时无扰交接给级联闭环。
 	SensorlessSwitchParam {
 		velocity_err_limit: 3.0,
 		switch_filter_tf: 0.1,
+		// 交接后 100 ms 内把 d 轴电流给定从实测值斜坡到 0（J 只有 2e-6，
+		// 瞬间钳 0 会让转速一个控制周期内反向、触发 -5 rad/s 保护）
+		handover_id_ramp_time: 0.1,
 	}
 }
 
@@ -116,26 +152,15 @@ fn mode_param(phase: Phase, motor_param: MotorParam) -> MotorRunnerModeParam {
 		Phase::VfSensorless => {
 			MotorRunnerModeParam::SensorlessVelocity(SensorlessVelocityParam {
 				pole_pairs: motor_param.pole_pairs,
-				cascade_controller_param: cascade_param(),
-				startup: SensorlessStartupParam::Vf(VoltageFrequencyLauncherParam {
-					trajectory: Interpolation1DParam {
-						value_start: 0.0,
-						value_end: TARGET_VEL_RAD_S,
-						duration: 4.0,
-						shape: InterpolationShape::Linear,
-					},
-					// uq = 0.4 + 0.019 * v：低速靠 boost 保证拖动力矩，30 rad/s 时 0.97 V
-					// （反电动势 0.55 V），拖动电流约 0.6 A，观测器角度误差小
-					v_f_ratio: 0.019,
-					voltage_boost: 0.4,
-				}),
+				cascade_controller_param: sensorless_cascade_param(),
+				startup: SensorlessStartupParam::Vf(vf_launcher_param()),
 				switch_param: switch_param(),
 			})
 		}
 		Phase::IpdSensorless => {
 			MotorRunnerModeParam::SensorlessVelocity(SensorlessVelocityParam {
 				pole_pairs: motor_param.pole_pairs,
-				cascade_controller_param: cascade_param(),
+				cascade_controller_param: sensorless_cascade_param(),
 				startup: SensorlessStartupParam::Ipd(IpdStartupParam {
 					initial_position_detector_param: InitialPositionDetectorParam {
 						motor: motor_param,
@@ -145,12 +170,14 @@ fn mode_param(phase: Phase, motor_param: MotorParam) -> MotorRunnerModeParam {
 						sample_count: 6,
 						invert_polarity: false,
 					},
-					open_loop_voltage: 1.0,
-					trajectory: Interpolation1DParam {
-						value_start: 2.0,
-						value_end: TARGET_VEL_RAD_S,
-						duration: 4.0,
-						shape: InterpolationShape::Linear,
+					// 强拖电压也用 V/F 曲线（固定 1.0 V 在低速是 1.7 A，高速又只剩
+					// 0.3 V 余量）；轨迹从 2 rad/s 起步（IPD 已经给出初始角）。
+					launcher: VoltageFrequencyLauncherParam {
+						trajectory: Interpolation1DParam {
+							value_start: 2.0,
+							..vf_launcher_param().trajectory
+						},
+						..vf_launcher_param()
 					},
 				}),
 				switch_param: switch_param(),
@@ -165,13 +192,7 @@ pub async fn sensorless_control_task(
 	mut motor_1_enable: Output<'static>,
 	mut pmsm_motor: PmsmMotor42JSF840AS10008<'static, TIM1>,
 	optical_electricity_encoder: EncoderSensor,
-	mut triple_shunt_current_sensor: TripleShuntCurrentSensorAmc1200sdubr<
-		'static,
-		ADC1,
-		Peri<'static, PA3>,
-		Peri<'static, PA4>,
-		Peri<'static, PA6>,
-	>,
+	mut triple_shunt_current_sensor: TripleShuntCurrentSensorAmc1200sdubr<'static, ADC1>,
 ) {
 	info!("after 3 secs, motor will be enable");
 	Timer::after_secs(3).await;
@@ -191,20 +212,16 @@ pub async fn sensorless_control_task(
 	// （ADC 电流噪声被 SMO 增益放大，实测 1 ms 时速度估计纹波 ±5 rad/s），角度滞后
 	// 由 AngleObserver 的 atan(ω_e·tf) 补偿，所以可以放心加大滤波。
 	let mut angle_observer = AngleObserver::new(AngleObserverParam {
-		sliding_mode_back_emf_param: SlidingModeBackEmfParam::for_motor(&motor_param, 0.003),
-		phase_lock_loop_angle_observer_param: PhaseLockLoopAngleObserverParam {
-			// 速度输出 = PLL 的 PID 对 e_d 的直接放大：kp 大时 e_d 残纹会被放大成
-			// 速度纹波（实测 kp=521 时 ±5 rad/s），无感速度环受不了。
-			// kp=200 / ki=8000：ωn≈63 rad/s（|E|=0.5 V），阻尼 ≈0.8。
-			pid_param: PIDControllerParam {
-				kp: 200.0,
-				ki: 8000.0,
-				kd: 0.0,
-				output_limit: Some(2000.0),
-				integral_limit: Some(2000.0),
-			},
-			lpf_tf: 0.002,
-		},
+		// 反电动势低通取 4 ms：SMO 误差增益 5 A/V 会把电流噪声放大成反电动势噪声
+		// （|E| 才 0.6 V），角度滞后由 AngleObserver 的 atan(ω_e·tf) 补偿。
+		// 降到 2 ms 反而让闭环振荡（见 `sensorless_cascade_param`）。
+		sliding_mode_back_emf_param: SlidingModeBackEmfParam::for_motor(&motor_param, 0.004),
+		// PLL 的角度误差已按反电动势幅值 |E| 归一化（rad），带宽不随转速变化。
+		// 12 Hz、ζ = 1：20 Hz 配 0.01 的速度环会振荡；更慢（≤10 Hz）速度环在 30
+		// rad/s 闭环时与 PLL 相位滞后相互作用也会振（仿真复现）。
+		phase_lock_loop_angle_observer_param: PhaseLockLoopAngleObserverParam::from_bandwidth(
+			12.0, 1.0, 0.003,
+		),
 	});
 
 	// part 4. motor runner (idle initially)
@@ -331,13 +348,24 @@ pub async fn sensorless_control_task(
 		pmsm_motor.set_pwm_output(ua, ub, uc);
 
 		// store the applied voltage (alpha-beta) for the next observer step
-		// 用调制器实际输出（含母线偏置 / 过调制限幅）反算 αβ 电压，比用指令 dq 更贴近真实施加值
+		// 用调制器实际输出（含母线偏置 / 过调制限幅）反算 αβ 电压，比用指令 dq 更贴近真实施加值；
+		// 再扣掉死区 / 管压降造成的相电压误差（沿相电流方向，不补偿时拖动段
+		// |E| 只有 0.6 V，那 0.2 V 直接变成 ~0.3 rad 观测器角度误差）。
+		let (ua_c, ub_c, uc_c) = VoltageModulator::apply_dead_time_compensate(
+			ua,
+			ub,
+			uc,
+			currents.iu,
+			currents.iv,
+			currents.iw,
+			DEAD_TIME_VOLTAGE,
+		);
 		let (ud_cmd, uq_cmd, theta_cmd) = motor_controller.telemetry().park_result;
-		let common_mode = (ua + ub + uc) / 3.0;
+		let common_mode = (ua_c + ub_c + uc_c) / 3.0;
 		let (u_alpha, u_beta) = CoordinateTransform::clarke(
-			ua - common_mode,
-			ub - common_mode,
-			uc - common_mode,
+			ua_c - common_mode,
+			ub_c - common_mode,
+			uc_c - common_mode,
 		);
 		u_alpha_prev = u_alpha;
 		u_beta_prev = u_beta;
