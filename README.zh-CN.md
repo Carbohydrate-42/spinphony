@@ -13,13 +13,13 @@ Spinphony 专为裸机嵌入式目标设计：无堆分配，基于 [`libm`](htt
 ## 特性
 
 - **FOC 核心** —— Clarke / Park 变换及其逆变换、角度环绕工具、dq 电流测量
-- **调制方式** —— SPWM、SVPWM（经典扇区法和 Min-Max 零序注入），带电压限幅、母线电压实时补偿和母线偏置，输出可直接映射为 PWM 占空比
+- **调制方式** —— SPWM、SVPWM（经典扇区法和 Min-Max 零序注入），带电压限幅、母线电压实时补偿、母线偏置和死区 / 管压降补偿（`VoltageModulator::apply_dead_time_compensate`，沿相电流方向扣除、过零附近线性过渡），输出可直接映射为 PWM 占空比
 - **级联控制** —— 位置 → 速度 → `id` / `iq` 双轴电流三环级联，基于带输出限幅和积分抗饱和的 PID 控制器
 - **电机 / 板级参数模型** —— `MotorParam` 集中管理极对数、Rs / Ls、永磁体磁链、额定限值与母线电压窗口，并提供电气时间常数 / 转矩常数 / 反电动势估算，以及默认保护阈值与三环输出限幅的派生
 - **标定与辨识** —— `MotorCalibrator` 自动串起电流零偏、相序、编码器零位、Rs / Ls / 磁链辨识；各步骤也可单独使用 `calibration` 模块中的基础组件
 - **控制模式** —— 位置 / 速度 / 电流闭环、速度开环，以及无感速度控制（V/F 启动，开环到闭环平滑切换）
 - **初始位置检测（IPD）** —— `InitialPositionDetector` 在静止时多方向注入短电压脉冲，拟合 `2θ` 谐波并由磁饱和差异区分 N / S 极，输出转子初始电角度
-- **无感速度控制** —— `SensorlessVelocity`，启动方式可选（`SensorlessStartupParam`：`Vf` V/F 斜坡，或 `Ipd` 初始位置检测）：启动 → 开环强拖 → 无扰交接到观测器闭环；强拖斜坡由一维插值（`Interpolation1D`：线性 / smoothstep，或阶跃）给定
+- **无感速度控制** —— `SensorlessVelocity`，启动方式可选（`SensorlessStartupParam`：`Vf` V/F 斜坡，或 `Ipd` 初始位置检测）：启动 → 开环强拖 → 无扰交接到观测器闭环；强拖斜坡由一维插值（`Interpolation1D`：线性 / smoothstep，或阶跃）给定；交接后 d 轴电流给定可按 `handover_id_ramp_time` 斜坡回零，避免小惯量电机交接瞬间的转矩缺口
 - **保护与告警** —— 过流、过压 / 欠压、过温、堵转、超时与传感器丢失 / 数值检查；非致命 `MotorWarning` 遥测与锁存 `MotorFault` 保护（阈值、去抖、滞回）
 - **无感观测器** —— 滑模反电动势观测器（SMO）+ 锁相环角度观测器（PLL），以及角速度计算器
 - **滤波器** —— 一阶（单极点）低通滤波器
@@ -39,7 +39,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 
 | 模块 | 内容 |
 |---|---|
-| `math` | `CoordinateTransform`（Clarke / Park 变换）、`Angle` 角度归一化与机械角转电角度工具、`VoltageModulator` —— SPWM / SVPWM、电压限幅、母线偏置 |
+| `math` | `CoordinateTransform`（Clarke / Park 变换）、`Angle` 角度归一化与机械角转电角度工具、`VoltageModulator` —— SPWM / SVPWM、电压限幅、母线偏置、死区补偿 |
 | `control` | `PosVelCurrCascadeController`、`PIDController`、`OpenLoopVelocity`、`InitialPositionDetector`、`SensorlessVelocity`、`Interpolation1D`（`InterpolationShape` 线性 / S 曲线）、`VoltageFrequencyLauncher` |
 | `calibration` | `CurrentOffsetCalibrator`（三相电流零偏）、`EncoderZeroCalibrator`（机械零位）、`PhaseOrderDetector`（相序）、`RsEstimator` / `LsEstimator` / `FluxLinkageEstimator` |
 | `motor_runner` | `MotorRunner`、`MotorRunnerParam` / `MotorRunnerModeParam` / `MotorRunnerState`、`MotorControlMode` —— 运行时：按模式分发、根据生命周期输出和调制 |
@@ -50,7 +50,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 | `core` | `System` / `ResetableSystem` trait、`FrequencyDivider`、`ExecutionLimiter` |
 | `examples/motor_singing` | 振荡器、旋律播放器、MIDI 频率表、《D 大调卡农》示例（已移出主库） |
 | `examples/esp32-dengfocv4` | ESP32 + embassy FOC 示例（独立 crate，使用 esp 工具链构建） |
-| `examples/stm32h743iit6-embedfire-motor-control` | STM32H743 + embassy FOC 示例（独立 crate） |
+| `examples/stm32h743iit6-embedfire-motor-control` | STM32H743 + embassy FOC 示例（独立 crate）：三相隔离运放电流采样 + `TIM1_TRGO2` 同步注入采样、死区补偿、有感 / 无感（V/F、IPD）任务，详见该目录 README |
 
 ## 使用示例
 
@@ -216,13 +216,24 @@ loop {
 }
 ```
 
+## 硬件验证（STM32H743 + 野火电机控制板）
+
+`examples/stm32h743iit6-embedfire-motor-control` 上已经跑通完整闭环（硬件细节见该目录 README）：
+
+- 板子：野火 STM32H743 电机控制板**新驱动板** —— 三相 **inline** 分流电阻（串在相线里）+ AMC1200 隔离运放（增益 8），`0.01 Ω / 2 W`、偏置 `1.65 V`（旧板 `0.02 Ω / 1.24 V`）；换算 `i = (V_adc − V_bias) / (8 × 0.01)`，量程 ±20.6 A，偏置上电标定不写死
+- 同步采样：ADC 注入组由 `TIM1_TRGO2`（TIM1 `set_mms2(Mms2::UPDATE)`）在 PWM 计数波峰 / 波谷触发，采样点落在零矢量中心（电流噪声 std 0.024 → 0.005 A）；embassy-stm32 0.6.0 对 H7（`adc_v4`）没有触发 / 注入组 API，示例直接写 PAC
+- 调制：TIM1 互补 PWM 20 kHz，死区 100 tick（0.42 µs @ 240 MHz），母线 24 V → 死区 / 管压降误差 ≈ 0.20 V，观测器与标定都扣除
+- 标定（多次）：`rs ≈ 0.69~0.73 Ω`（名义 0.59，偏高 15~20%，待查）、`ls ≈ 0.62~0.78 mH`（名义 0.66）、`flux ≈ 0.0048 Wb`
+- 无感：V/F 与 IPD 两种启动都能交接并稳定闭环到 30 rad/s，110~115 s 运行 0 次保护中止；观测器电角度误差开环段 ≈ 0.09 rad、交接 / 闭环段 ≈ 0.11 rad
+- 电流重构：这块板是三相 inline 分流，任何 PWM 状态都能直接采三相，**不需要**单 / 双电阻重构
+
 ## 这个库不做什么
 
 Spinphony 是一个纯控制算法库，与硬件无关。以下外设相关的工作刻意留给你的 HAL / 应用层处理：
 
 - **位置传感器驱动** —— 编码器、霍尔传感器、旋转变压器、磁编码器（ABI / SPI 等）。你需要自己读取传感器，把 `position_meas` 传进来
 - **PWM / DAC 输出** —— 带死区的互补 PWM、普通 PWM，甚至 DAC 输出。库只返回三相电压 `(ua, ub, uc)`，如何送到栅极驱动器由你决定
-- **电流采样** —— 单 / 双 / 三电阻采样、相电流 ADC 驱动，以及与 PWM 同步的 ADC 触发调度
+- **电流采样** —— 单 / 双 / 三电阻采样、相电流 ADC 驱动，以及与 PWM 同步的 ADC 触发调度；示例的 STM32H743 板给出了三相 inline 分流电阻 + 隔离运放、由 `TIM1_TRGO2` 触发注入组的现成写法
 - **外设与板级配置** —— 时钟、定时器、GPIO、DMA、中断，以及控制循环的调度
 
 一句话：硬件归你管，Spinphony 负责把测量值变成电压指令。
@@ -243,24 +254,24 @@ Spinphony 距离工业级 FOC 控制栈还有不少差距。相较于成熟电�
 - [x] 统一的转矩 / 电流 / 速度 / 位置限幅管理（`TripleLoopOutputLimiter`：q 轴转矩电流限幅、dq 电流矢量限幅、速度限幅与位置误差限幅）
 - [x] 母线电压测量与补偿（`Measurement::bus_voltage` 每周期更新调制器 `vbus`；无效或 `<= 0` 的测量值会被忽略，保持上一次有效值或标称值）
 
-P0 地基项已完成；P1 的统一电机 / 板级参数模型与标定 / 辨识已完成，下一步推荐：弱磁控制与电压限幅策略。
+P0 地基项已完成；P1 的统一电机 / 板级参数模型与标定 / 辨识已完成，无感启动 → 交接 → 闭环也已在硬件上跑通。下一步推荐：库内 ADC / PWM 同步采样抽象（把示例里那套 PAC 写法收进库）、在线 / 更准的 Rs 辨识、弱磁控制与电压限幅策略。
 
 > 现有仿真测试只作为控制逻辑回归（坐标变换符号、环路极性、闭环收敛）使用；更接近硬件的保真度（参数失配、传感器非理想因素、母线纹波、死区、FFT / 波形分析等）不在本仓库内继续堆模型，改为通过 P3 的 MATLAB/Simulink 联合仿真验证。
 
 ### P1 —— 核心控制能力
 
-- [x] 标定与调试：编码器零位自动标定、电流零偏 / 相序检测、Rs / Ls / 磁链辨识 —— `CurrentOffsetCalibrator`、`EncoderZeroCalibrator`、`PhaseOrderDetector`、`RsEstimator`、`LsEstimator`、`FluxLinkageEstimator`
+- [x] 标定与调试：编码器零位自动标定、电流零偏 / 相序检测、Rs / Ls / 磁链辨识 —— `CurrentOffsetCalibrator`、`EncoderZeroCalibrator`、`PhaseOrderDetector`、`RsEstimator`、`LsEstimator`、`FluxLinkageEstimator`；`LsEstimator` 用积分形式（`L·Δi = ∫u dt − Rs·∫i dt`），对电流噪声不敏感
 - [x] 统一的电机 / 板级参数模型（Rs、Ls、磁链、额定限值、温度）—— `MotorParam`，并提供电气 / 转矩常数、反电动势估算以及默认保护阈值和输出限幅的派生
 - [ ] 弱磁控制与电压限幅策略
 - [ ] MTPA（最大转矩电流比控制）
 - [ ] 轨迹生成：速度斜坡、梯形 / S 曲线规划 —— 已做：`Interpolation1D` 一维插值（线性、smoothstep、零时长阶跃），V/F 启动器与无感强拖斜坡都用它；待做：梯形曲线、多段 / 加速度限幅规划
 - [ ] 多圈位置处理、软限位与回零
-- [ ] 观测器升级：龙伯格观测器 / 磁链观测器、观测器延时 / 角度补偿、参数失配鲁棒性 —— 已做：反电动势滤波角度滞后补偿（`AngleObserver` 输出加 `atan(ω_e·tf)`）、SMO 增益 / 边界层按电机参数推导（`SlidingModeBackEmfParam::for_motor`）、参数失配回归测试（`tests/observer.rs`）；待做：龙伯格 / 磁链观测器、在线 Rs 辨识
+- [ ] 观测器升级：龙伯格观测器 / 磁链观测器、观测器延时 / 角度补偿、参数失配鲁棒性 —— 已做：反电动势滤波角度滞后补偿（`AngleObserver` 输出加 `atan(ω_e·tf)`）、SMO 增益 / 边界层按电机参数推导（`SlidingModeBackEmfParam::for_motor`）、PLL 角度误差按反电动势幅值归一化（环路带宽不再随转速变化，`PhaseLockLoopAngleObserverParam::from_bandwidth`）、参数失配回归测试（`tests/observer.rs`）、无感启动 → 交接 → 闭环的仿真回归（`tests/sensorless.rs`）；待做：龙伯格 / 磁链观测器、在线 Rs 辨识
 - [x] 初始位置检测（IPD）—— `InitialPositionDetector`：多方向脉冲注入 + `2θ` 拟合 + 饱和极性判定
-- [x] 启动方式可选的无感速度控制 —— `SensorlessVelocity`（`Vf` / `Ipd`）：启动 → 开环强拖 → 观测器闭环平滑切换（切换判据：观测器速度与开环速度一致；无扰交接：开环电压矢量换算到观测器坐标系后经 `set_state_by_output` 交给级联、角度切到观测器角）。硬件实测：能完成切换并短暂闭环，但高电流（开环拖动）下观测器速度 / 角度精度不够，闭环几秒后失锁 —— 待 Rs / Ls 标定精度或在线辨识改善
+- [x] 启动方式可选的无感速度控制 —— `SensorlessVelocity`（`Vf` / `Ipd`）：启动 → 开环强拖 → 观测器闭环平滑切换（切换判据：观测器速度与开环速度一致；无扰交接：开环电压矢量换算到观测器坐标系后经 `set_state_by_output` 交给级联、角度切到观测器角）。硬件实测（死区 / 管压降补偿 + PWM 同步采样 + 交接 d 轴电流斜坡之后）：V/F 与 IPD 两种启动都能完成交接并稳定闭环到 30 rad/s，110~115 s 运行 0 次保护中止；观测器电角度误差开环段 ≈ 0.09 rad、交接 / 闭环段 ≈ 0.11 rad —— 待改善：Rs 标定偏高 15~20%（0.69~0.73 Ω vs 名义 0.59 Ω）
 - [ ] 宽速域下的观测器 / 估计器验证
-- [ ] 电流重构（单 / 双电阻采样）与相电流零偏校准
-- [ ] ADC / PWM 同步钩子与采样时序抽象
+- [ ] 电流重构（单 / 双电阻采样）与相电流零偏校准 —— 已做：相电流零偏标定（`CurrentOffsetCalibrator`、示例驱动上电标定）；重构暂不做：现在的板子是三相 inline 分流电阻（串在相线里），任何 PWM 状态都能直接采三相
+- [ ] ADC / PWM 同步钩子与采样时序抽象 —— 示例侧已实现（STM32H743：PAC 注入组由 `TIM1_TRGO2` 在计数波峰 / 波谷触发，三相一次采完）；库内抽象接口待做
 - [ ] 更多滤波器：陷波、滑动平均、双二阶、速率限制器
 - [ ] 基准测试、代码体积检查与 `no_std` / feature 组合的 CI
 
@@ -270,7 +281,7 @@ P0 地基项已完成；P1 的统一电机 / 板级参数模型与标定 / 辨�
 - [ ] 扩展卡尔曼滤波（EKF）或 UKF
 - [ ] MRAS / 非线性磁链观测器
 - [ ] 前馈解耦 / 交叉耦合抑制
-- [ ] 死区补偿
+- [x] 死区补偿 —— `VoltageModulator::apply_dead_time_compensate`（沿相电流方向扣除死区 / 管压降电压，过零附近线性过渡）；示例 `DEAD_TIME_VOLTAGE = 0.20 V`（20 kHz、死区 0.42 µs、24 V 母线），观测器与标定都扣
 - [ ] 过调制 / 六步换相 / 梯形波驱动支持
 - [ ] 制动、能量回馈与安全滑行策略
 - [ ] 闭环自整定（电流 / 速度 / 位置环整定）

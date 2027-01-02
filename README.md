@@ -13,13 +13,13 @@ Spinphony is designed for bare-metal embedded targets: no heap allocation, `f32`
 ## Features
 
 - **FOC core** — Clarke / Park transforms and their inverses, angle wrapping utilities, dq current measurement
-- **Modulation** — SPWM, SVPWM (classic sector method and Min-Max zero-sequence injection), with voltage limiting, runtime bus-voltage compensation and DC-bus bias output ready for PWM duty cycles
+- **Modulation** — SPWM, SVPWM (classic sector method and Min-Max zero-sequence injection), with voltage limiting, runtime bus-voltage compensation, DC-bus bias and dead-time / voltage-drop compensation (`VoltageModulator::apply_dead_time_compensate`, subtracted along the phase-current direction with a linear ramp across zero), output ready for PWM duty cycles
 - **Cascade control** — position → velocity → dual-axis `id` / `iq` current loops built on PID controllers with output limiting and integral anti-windup
 - **Motor / board parameter model** — `MotorParam` centralizes pole pairs, Rs / Ls, permanent-magnet flux linkage, rated limits and the bus-voltage window, with electrical time-constant / torque-constant / back-EMF estimates and derivation of default protection thresholds and triple-loop output limits
 - **Calibration & identification** — `MotorCalibrator` runs the current-offset → phase-order → encoder-zero → Rs / Ls / flux sequence automatically; each step is also available as a standalone building block in the `calibration` module
 - **Control modes** — position / velocity / current closed loop, velocity open loop, and sensorless velocity control with V/F launch and a smooth open-loop → closed-loop transition
 - **Initial position detection (IPD)** — `InitialPositionDetector` injects short voltage pulses along multiple directions at standstill, fits the `2θ` harmonic, resolves the N/S pole by magnetic-saturation asymmetry and outputs the initial rotor electrical angle
-- **Sensorless velocity control** — `SensorlessVelocity` with selectable startup (`SensorlessStartupParam`: `Vf` V/F ramp, or `Ipd` initial-angle detection): startup → open-loop drag → bumpless handoff to observer closed loop. A speed ramp produced by 1-D interpolation (`Interpolation1D`: linear / smoothstep, or a step) drives the drag
+- **Sensorless velocity control** — `SensorlessVelocity` with selectable startup (`SensorlessStartupParam`: `Vf` V/F ramp, or `Ipd` initial-angle detection): startup → open-loop drag → bumpless handoff to observer closed loop. A speed ramp produced by 1-D interpolation (`Interpolation1D`: linear / smoothstep, or a step) drives the drag. After the handover the d-axis current reference can be ramped back to zero over `handover_id_ramp_time`, avoiding the torque notch on low-inertia motors
 - **Protection & warnings** — overcurrent, over/under-voltage, over-temperature, stall, timeout and sensor-loss/numerical checks, with non-fatal `MotorWarning` telemetry and latching `MotorFault` protection (thresholds, debounce and hysteresis)
 - **Sensorless observers** — sliding-mode back-EMF observer + PLL angle observer, plus an angular velocity calculator
 - **Filters** — first-order (single-pole) low-pass filter
@@ -39,9 +39,9 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 
 | Module | Contents |
 |---|---|
-| `math` | `CoordinateTransform` (Clarke / Park transforms), `Angle` wrapping and mechanical-to-electrical angle helpers, `VoltageModulator` — SPWM / SVPWM, voltage limiting, DC-bus bias |
+| `math` | `CoordinateTransform` (Clarke / Park transforms), `Angle` wrapping and mechanical-to-electrical angle helpers, `VoltageModulator` — SPWM / SVPWM, voltage limiting, DC-bus bias, dead-time compensation |
 | `control` | `PosVelCurrCascadeController`, `PIDController`, `OpenLoopVelocity`, `InitialPositionDetector`, `SensorlessVelocity`, `Interpolation1D` (`InterpolationShape` linear / S-curve), `VoltageFrequencyLauncher` |
-| `calibration` | `CurrentOffsetCalibrator` (three-phase current offsets), `EncoderZeroCalibrator` (mechanical zero), `PhaseOrderDetector` (phase order), `RsEstimator` / `LsEstimator` / `FluxLinkageEstimator` |
+| `calibration` | `CurrentOffsetCalibrator` (three-phase current offsets), `EncoderZeroCalibrator` (mechanical zero), `PhaseOrderDetector` (phase order), `RsEstimator` / `LsEstimator` / `FluxLinkageEstimator` (`LsEstimator` uses the integral form `L·Δi = ∫u dt − Rs·∫i dt`, insensitive to current noise) |
 | `motor_runner` | `MotorRunner`, `MotorRunnerParam` / `MotorRunnerModeParam` / `MotorRunnerState`, `MotorControlMode` — runtime dispatch, lifecycle-driven output and modulation |
 | `motor_calibrator` | `MotorCalibrator`, `MotorCalibratorParam` / `MotorCalibratorInput`, `MotorCalibrationResult` — automatic current-offset → phase-order → encoder-zero → Rs → Ls → flux calibration sequence |
 | `domain` | Domain model types: `Command` / `Measurement` / `Telemetry`, `MotorParam` (motor / board parameters), `MotorLifecycleControl` / `MotorLifecycle` / `MotorTransitionError`, and `ProtectionMonitor` / `ProtectionParam` / `MotorFault` / `MotorWarningSet` |
@@ -50,7 +50,7 @@ spinphony = { git = "https://github.com/Carbohydrate-42/spinphony.git" }
 | `core` | `System` / `ResetableSystem` traits, `FrequencyDivider`, `ExecutionLimiter` |
 | `examples/motor_singing` | Oscillator, melody player, MIDI note table and Canon in D demo (moved out of the library) |
 | `examples/esp32-dengfocv4` | ESP32 + embassy FOC example (standalone crate, build with the esp toolchain) |
-| `examples/stm32h743iit6-embedfire-motor-control` | STM32H743 + embassy FOC example (standalone crate) |
+| `examples/stm32h743iit6-embedfire-motor-control` | STM32H743 + embassy FOC example (standalone crate): three-phase isolated-amplifier current sensing with `TIM1_TRGO2`-triggered injected ADC sampling, dead-time compensation, sensored / sensorless (V/F, IPD) tasks — see the README in that directory |
 
 ## Quick Start
 
@@ -216,13 +216,24 @@ loop {
 }
 ```
 
+## Hardware Validation (STM32H743 + EmbedFire motor control board)
+
+The full closed loop runs on `examples/stm32h743iit6-embedfire-motor-control` (hardware details in that directory's README):
+
+- Board: EmbedFire STM32H743 motor control board, **new driver board** — three **inline** shunts (in series with the phases) + AMC1200 isolated amplifiers (gain 8), `0.01 Ω / 2 W`, `1.65 V` bias (the old board: `0.02 Ω / 1.24 V`); current is `i = (V_adc − V_bias) / (8 × 0.01)`, ±20.6 A range, bias calibrated at startup rather than hard-coded
+- Synchronised sampling: the ADC injected group is triggered by `TIM1_TRGO2` (TIM1 `set_mms2(Mms2::UPDATE)`) at the PWM counter peak / valley, so the sample lands at the centre of the zero vector (current noise std 0.024 → 0.005 A); embassy-stm32 0.6.0 has no triggered / injected ADC API for H7 (`adc_v4`), so the example writes the PAC registers directly
+- Modulation: TIM1 complementary PWM at 20 kHz, 100-tick dead time (0.42 µs @ 240 MHz), 24 V bus → dead-time / voltage-drop error ≈ 0.20 V, subtracted in both the observer and the calibrator
+- Calibration (repeated runs): `rs ≈ 0.69~0.73 Ω` (nominal 0.59, still 15~20% high, to be investigated), `ls ≈ 0.62~0.78 mH` (nominal 0.66), `flux ≈ 0.0048 Wb`
+- Sensorless: both V/F and IPD startups hand over and hold closed loop at 30 rad/s with 0 protection aborts over 110~115 s runs; observer electrical angle error ≈ 0.09 rad in open loop and ≈ 0.11 rad after handover
+- Current reconstruction: this board has three inline shunts, so all three currents are measurable in any PWM state — single / double-shunt reconstruction is **not** needed
+
 ## What This Library Does NOT Do
 
 Spinphony is a pure control-algorithm library. It is hardware-agnostic and deliberately leaves all peripherals to your HAL / application layer, including:
 
 - **Position sensor drivers** — encoders, Hall sensors, resolvers, magnetic encoders (ABI / SPI / etc.). You read the sensor and pass `position_meas` in
 - **PWM / DAC output** — complementary PWM with dead time, plain PWM, or even DAC output. The library only returns the three-phase voltages `(ua, ub, uc)`; how they reach the gate driver is up to you
-- **Current sensing** — single / dual / three-shunt sampling, phase-current ADC drivers, and the scheduling of ADC triggers synchronized with PWM
+- **Current sensing** — single / dual / three-shunt sampling, phase-current ADC drivers, and the scheduling of ADC triggers synchronized with PWM; the STM32H743 example shows a working three-shunt inline + isolated-amplifier setup triggered by `TIM1_TRGO2`
 - **Peripheral & board configuration** — clocks, timers, GPIO, DMA, interrupts, and control-loop scheduling
 
 In short: you own the hardware; Spinphony turns measurements into voltage commands.
@@ -243,7 +254,7 @@ Spinphony is still far from a production-grade FOC stack. Compared with mature m
 - [x] Unified torque / current / velocity / position limiting (`TripleLoopOutputLimiter`: q-axis torque-current limit, dq current vector limit, velocity limit and position-error limit)
 - [x] Bus-voltage measurement and compensation (`Measurement::bus_voltage` updates the modulator's `vbus` each cycle; invalid / non-positive measurements are ignored so the last valid / nominal value remains)
 
-P0 foundation items are complete; the P1 unified motor / board parameter model and calibration / identification are done too. Next recommended: field-weakening control and voltage limiting.
+P0 foundation items are complete; the P1 unified motor / board parameter model and calibration / identification are done too, and the sensorless startup → handover → closed loop now runs on hardware. Next recommended: a library-level ADC / PWM synchronised-sampling abstraction (lifting the PAC code out of the example), online / more accurate Rs identification, and field-weakening control with voltage-limit strategies.
 
 > The simulation tests are intended as control-logic regression only (coordinate sign, loop polarity, closed-loop convergence). Hardware-level fidelity (parameter mismatch, sensor non-idealities, bus ripple, dead time, FFT / waveform analysis, etc.) is not modelled further in this repo and is delegated to the MATLAB/Simulink co-simulation listed under P3.
 
@@ -255,12 +266,12 @@ P0 foundation items are complete; the P1 unified motor / board parameter model a
 - [ ] MTPA (maximum torque per ampere)
 - [ ] Trajectory generation: velocity ramps, trapezoidal / S-curve profiles — done: `Interpolation1D` 1-D interpolation (linear, smoothstep, zero-duration step), used by the V/F launcher and the sensorless drag ramp; remaining: trapezoidal profiles, multi-segment / acceleration-limited planning
 - [ ] Multi-turn position handling, soft limits and homing
-- [ ] Observer upgrade: Luenberger observer / flux observer, observer delay / angle compensation, parameter-mismatch robustness — done: back-EMF filter phase-lag compensation (`AngleObserver` adds `atan(ω_e·tf)` to the angle), SMO gain / boundary layer derived from the motor parameters (`SlidingModeBackEmfParam::for_motor`), parameter-mismatch regression tests (`tests/observer.rs`); remaining: Luenberger / flux observers, online Rs identification
+- [ ] Observer upgrade: Luenberger observer / flux observer, observer delay / angle compensation, parameter-mismatch robustness — done: back-EMF filter phase-lag compensation (`AngleObserver` adds `atan(ω_e·tf)` to the angle), SMO gain / boundary layer derived from the motor parameters (`SlidingModeBackEmfParam::for_motor`), PLL angle error normalized by the back-EMF magnitude so the loop bandwidth no longer scales with speed (`PhaseLockLoopAngleObserverParam::from_bandwidth`), parameter-mismatch regression tests (`tests/observer.rs`), closed-loop sensorless startup/handover simulation (`tests/sensorless.rs`); remaining: Luenberger / flux observers, online Rs identification
 - [x] Initial position detection (IPD) — `InitialPositionDetector`: multi-direction pulse injection + `2θ` fit + saturation-based polarity detection
-- [x] Sensorless velocity control with selectable startup — `SensorlessVelocity` (`Vf` / `Ipd`): startup → open-loop drag → smooth observer closed-loop handoff (switch criterion: observer velocity agrees with the open-loop velocity; bumpless handover: the open-loop voltage vector is re-expressed in the observer frame and handed to the cascade via `set_state_by_output`, the angle switches to the observer angle). On hardware the handoff triggers and the loop closes, but the observer's velocity / angle accuracy at high drag current is not good enough and the loop loses sync after a few seconds — needs better Rs / Ls calibration or online identification
+- [x] Sensorless velocity control with selectable startup — `SensorlessVelocity` (`Vf` / `Ipd`): startup → open-loop drag → smooth observer closed-loop handoff (switch criterion: observer velocity agrees with the open-loop velocity; bumpless handover: the open-loop voltage vector is re-expressed in the observer frame and handed to the cascade via `set_state_by_output`, the angle switches to the observer angle). On hardware (after dead-time compensation, PWM-synchronised sampling and the handover d-axis current ramp): both V/F and IPD startups complete the handoff and hold closed loop at 30 rad/s with 0 protection aborts over 110~115 s runs; observer electrical angle error ≈ 0.09 rad during open loop and ≈ 0.11 rad after handover — to improve: Rs calibration reads 15~20% high (0.69~0.73 Ω vs nominal 0.59 Ω)
 - [ ] Observer and estimator verification across speed ranges
-- [ ] Current reconstruction (single / double shunt) and phase-current offset calibration
-- [ ] ADC / PWM synchronization hooks and sampling timing abstractions
+- [ ] Current reconstruction (single / double shunt) and phase-current offset calibration — done: phase-current offset calibration (`CurrentOffsetCalibrator`, and on startup in the example driver); reconstruction deferred: the current board uses three inline shunts (in series with the phases), so all three currents are measurable in any PWM state
+- [ ] ADC / PWM synchronization hooks and sampling timing abstractions — implemented in the example (STM32H743: PAC injected group triggered by `TIM1_TRGO2` at the counter peak / valley, three phases in one shot); the library-level abstraction is still to do
 - [ ] Additional filters: notch, moving average, biquad, rate limiter
 - [ ] Benchmarks, code-size checks and CI for `no_std` / feature combinations
 
@@ -270,7 +281,7 @@ P0 foundation items are complete; the P1 unified motor / board parameter model a
 - [ ] Extended Kalman filter (EKF) or UKF
 - [ ] MRAS / nonlinear flux-linkage observers
 - [ ] Feed-forward decoupling / cross-coupling compensation
-- [ ] Dead-time compensation
+- [x] Dead-time compensation — `VoltageModulator::apply_dead_time_compensate` (subtracts the dead-time / voltage-drop voltage along the phase-current direction, linear ramp across zero); the example uses `DEAD_TIME_VOLTAGE = 0.20 V` (20 kHz, 0.42 µs dead time, 24 V bus) in both the observer and the calibrator
 - [ ] Overmodulation / six-step / trapezoidal commutation support
 - [ ] Braking, regeneration and safe freewheel/coast strategies
 - [ ] Closed-loop autotuning (current / velocity / position loop tuning)
