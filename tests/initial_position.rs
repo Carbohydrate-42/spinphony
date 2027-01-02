@@ -1,3 +1,4 @@
+use spinphony::control::voltage_frequency_launcher::VoltageFrequencyLauncherParam;
 use spinphony::control::initial_position_detect_launcher::{
 	InitialPositionDetector, InitialPositionDetectorInput, InitialPositionDetectorParam,
 	InitialPositionStage,
@@ -182,18 +183,22 @@ fn ipd_sensorless_value_starts_from_detected_angle() {
 		cascade_controller_param: Default::default(),
 		startup: SensorlessStartupParam::Ipd(IpdStartupParam {
 			initial_position_detector_param: ipd_param(),
-			open_loop_voltage: 1.0,
-			trajectory: Interpolation1DParam {
-				value_start: 0.0,
-				value_end: 0.0,
-				// 斜坡未走完 -> 不会马上切闭环，便于断言开环阶段从 IPD 角度起步
-				duration: 1.0,
-				shape: InterpolationShape::Linear,
+			launcher: VoltageFrequencyLauncherParam {
+				trajectory: Interpolation1DParam {
+					value_start: 0.0,
+					value_end: 0.0,
+					// 斜坡未走完 -> 不会马上切闭环，便于断言开环阶段从 IPD 角度起步
+					duration: 1.0,
+					shape: InterpolationShape::Linear,
+				},
+				v_f_ratio: 0.0,
+				voltage_boost: 1.0,
 			},
 		}),
 		switch_param: SensorlessSwitchParam {
 			velocity_err_limit: 0.05,
 			switch_filter_tf: 0.0,
+			handover_id_ramp_time: 0.0,
 		},
 	};
 	let mut controller = SensorlessVelocity::new(param);

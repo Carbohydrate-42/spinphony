@@ -4,7 +4,8 @@
 //!
 //! - 三相星形连接且中性点浮空，只有差模电压产生电流；
 //! - 表贴式电机 $L_d = L_q = L_s$，反电动势为正弦；
-//! - 忽略磁饱和、温度变化、铁损、死区、开关纹波；
+//! - 忽略磁饱和、温度变化、铁损、开关纹波；
+//! - 可选择注入死区 / 管压降相电压误差 `u_actual = u_cmd - v_dt·sign(i)`（`dead_time_voltage`）；
 //! - 坐标变换遵循 `spinphony::math::coordinate_transform::CoordinateTransform`：
 //!
 //! $$
@@ -49,6 +50,7 @@
 
 use spinphony::math::angle::Angle;
 use spinphony::math::coordinate_transform::CoordinateTransform;
+use spinphony::math::voltage_modulator::VoltageModulator;
 
 use super::SimPlant;
 
@@ -69,6 +71,11 @@ pub struct PmsmPlantParam {
 	pub viscous_friction: f32,
 	/// 恒定负载转矩 $T_{\text{load}}$ /N·m，正值阻碍正方向旋转
 	pub load_torque: f32,
+	/// 库仑摩擦（含静摩擦）转矩幅值 /N·m：始终阻碍运动，静止时静摩擦可顶住
+	/// 不超过该值的转矩（模拟真机的粘滑 / 静差）；`0` 表示无库仑摩擦
+	pub coulomb_friction: f32,
+	/// 逆变器死区 / 管压降造成的相电压误差幅值 /V，`0` 表示理想逆变器
+	pub dead_time_voltage: f32,
 }
 
 /// 一组小功率云台类电机的量级参数：
@@ -90,6 +97,8 @@ impl Default for PmsmPlantParam {
 			inertia: 1e-4,
 			viscous_friction: 1e-4,
 			load_torque: 0.0,
+			coulomb_friction: 0.0,
+			dead_time_voltage: 0.0,
 		}
 	}
 }
@@ -209,6 +218,23 @@ impl PmsmPlant {
 			return;
 		}
 
+		// 死区 / 管压降：实际相电压 = 指令 − v_dt·sign(i)，即
+		// `VoltageModulator::apply_dead_time_compensate` 扣掉的那一份。
+		let (ua, ub, uc) = if self.param.dead_time_voltage > 0.0 {
+			let (ia, ib, ic) = self.phase_currents();
+			VoltageModulator::apply_dead_time_compensate(
+				ua,
+				ub,
+				uc,
+				ia,
+				ib,
+				ic,
+				self.param.dead_time_voltage,
+			)
+		} else {
+			(ua, ub, uc)
+		};
+
 		// 电机定子中性点浮空，只有差模电压有效；去除相电压共模后
 		// Clarke 变换才与 SVPWM 的零序注入无关。
 		let common_mode = (ua + ub + uc) / 3.0;
@@ -257,11 +283,24 @@ impl PmsmPlant {
 		let torque = 1.5 * p * self.param.flux * iq;
 
 		// 机械运动方程：
-		// $J \frac{d\omega_m}{dt} = T_e - T_{\text{load}} - B\omega_m$
-		let omega_dot = (torque
+		// $J \frac{d\omega_m}{dt} = T_e - T_{\text{load}} - B\omega_m - T_c$
+		let mut t_net = torque
 			- self.param.load_torque
-			- self.param.viscous_friction * self.omega_m)
-			/ self.param.inertia;
+			- self.param.viscous_friction * self.omega_m;
+		let t_coulomb = self.param.coulomb_friction;
+		if t_coulomb > 0.0 {
+			if self.omega_m.abs() < 1e-3 && t_net.abs() <= t_coulomb {
+				// 静摩擦：顶住，转子不动
+				t_net = 0.0;
+				self.omega_m = 0.0;
+			} else if self.omega_m.abs() >= 1e-3 {
+				// 滑动摩擦：阻碍运动方向
+				t_net -= t_coulomb * self.omega_m.signum();
+			} else {
+				t_net -= t_coulomb * t_net.signum();
+			}
+		}
+		let omega_dot = t_net / self.param.inertia;
 
 		self.omega_m += omega_dot * dt;
 

@@ -167,6 +167,7 @@ fn motor_calibrator_runs_sequence_on_pmsm_plant() {
 		flux_ramp_time: 0.2,
 		flux_v_f_ratio: 0.06,
 		flux_settle_time: 0.2,
+                dead_time_voltage: 0.0,
 	};
 
 	let mut calibrator = MotorCalibrator::new(param);

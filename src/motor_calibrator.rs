@@ -69,6 +69,11 @@ pub struct MotorCalibratorParam {
     pub flux_v_f_ratio: f32,
     /// 提速完成后等待稳态的时间 /s
     pub flux_settle_time: f32,
+
+    /// 逆变器死区 / 管压降造成的每相电压误差幅值 /V（`V_bus·t_d/T_pwm`），
+    /// `0` 表示忽略。辨识 Rs / Ls / 磁链时扣掉它，否则 d 轴注入的直流电流下
+    /// 这个恒定误差会被当成电阻压降（`Rs` 被高估 `(4/3)·v_dt / i_d`）。
+    pub dead_time_voltage: f32,
 }
 
 impl Default for MotorCalibratorParam {
@@ -91,7 +96,9 @@ impl Default for MotorCalibratorParam {
             phase_order_samples: 200,
             encoder_zero_samples: 100,
             rs_samples: 200,
-            ls_samples: 50,
+            // 积分形式的 Ls 只需短窗口（2 ms）：窗口越长，∫i dt / i(T) 越大，对 Rs
+            // 误差越敏感（20 ms 级窗口会把 Rs 的 0.05 Ω 误差放大成 0.2 mH）。
+            ls_samples: 20,
             flux_linkage_samples: 200,
             align_voltage: 1.0,
             phase_order_voltage: 1.0,
@@ -101,6 +108,7 @@ impl Default for MotorCalibratorParam {
             flux_ramp_time: 0.5,
             flux_v_f_ratio: 0.05,
             flux_settle_time: 0.2,
+            dead_time_voltage: 0.0,
         }
     }
 }
@@ -197,6 +205,20 @@ impl MotorCalibrator {
 
     fn safe_output(&self) -> (f32, f32, f32) {
         self.modulator.apply_vbus_bias(0.0, 0.0, 0.0)
+    }
+
+    /// 把指令 αβ 电压换算成实际加在绕组上的 αβ 电压：
+    /// 扣掉每相 `v_dt·sign(i)` 的死区 / 管压降误差（经 Clarke 到 αβ）。
+    fn actual_alpha_beta_voltage(&self, u_alpha: f32, u_beta: f32) -> (f32, f32) {
+        let v_dt = self.param.dead_time_voltage;
+        if !(v_dt > 0.0) {
+            return (u_alpha, u_beta);
+        }
+        let (ia, ib, ic) = self.corrected_phase_currents();
+        let (ua_cmd, ub_cmd, uc_cmd) = CoordinateTransform::inverse_clarke(u_alpha, u_beta);
+        let (ua, ub, uc) =
+            VoltageModulator::apply_dead_time_compensate(ua_cmd, ub_cmd, uc_cmd, ia, ib, ic, v_dt);
+        CoordinateTransform::clarke(ua, ub, uc)
     }
 
     fn measured_dq(&self, theta: f32) -> (f32, f32) {
@@ -297,9 +319,12 @@ impl MotorCalibrator {
         self.elapsed += dt;
         if self.elapsed >= self.param.settle_time {
             let (id, _iq) = self.measured_dq(0.0);
+            // d 轴直流注入时死区误差是一个恒定电压（三相符号 + − −，αβ 上为
+            // `(4/3)·v_dt`），不扣掉会直接计入电阻压降。
+            let (ud_actual, _) = self.actual_alpha_beta_voltage(ud, 0.0);
             let mut rs_value = None;
             if let Some(estimator) = self.rs_estimator.as_mut() {
-                estimator.add_sample(ud, id);
+                estimator.add_sample(ud_actual, id);
                 if estimator.is_done() {
                     rs_value = Some(estimator.resistance().unwrap_or(0.0));
                 }
@@ -321,9 +346,10 @@ impl MotorCalibrator {
         let ud = self.param.align_voltage;
         self.output = self.modulator.svpwm_with_vbus_bias(ud, 0.0, 0.0);
         let (id, _iq) = self.measured_dq(0.0);
+        let (ud_actual, _) = self.actual_alpha_beta_voltage(ud, 0.0);
         let mut ls_value = None;
         if let Some(estimator) = self.ls_estimator.as_mut() {
-            estimator.add_sample(dt, ud, id);
+            estimator.add_sample(dt, ud_actual, id);
             if estimator.is_done() {
                 ls_value = Some(estimator.inductance().unwrap_or(0.0));
             }
@@ -367,7 +393,8 @@ impl MotorCalibrator {
         );
         let (alpha, beta) =
             CoordinateTransform::inverse_park(open_loop.ud, open_loop.uq, open_loop.theta);
-        let (_ud_rotor, uq_rotor) = CoordinateTransform::park(alpha, beta, theta_rotor);
+        let (alpha_actual, beta_actual) = self.actual_alpha_beta_voltage(alpha, beta);
+        let (_ud_rotor, uq_rotor) = CoordinateTransform::park(alpha_actual, beta_actual, theta_rotor);
         let (_id, iq_rotor) = self.measured_dq(theta_rotor);
         let velocity = if input.velocity_meas.is_finite() {
             input.velocity_meas

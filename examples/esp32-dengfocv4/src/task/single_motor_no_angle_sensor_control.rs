@@ -114,16 +114,9 @@ pub async fn motor_0_no_angle_sensor_control(
 			smo_limit: 0.5,
 			lpf_tf: 0.001,
 		},
-		phase_lock_loop_angle_observer_param: PhaseLockLoopAngleObserverParam {
-			pid_param: PIDControllerParam {
-				kp: 521.0,
-				ki: 40000.0,
-				kd: 0.0,
-				output_limit: None,
-				integral_limit: None,
-			},
-			lpf_tf: 0.0008,
-		},
+		phase_lock_loop_angle_observer_param: PhaseLockLoopAngleObserverParam::from_bandwidth(
+			32.0, 1.3, 0.0008,
+		),
 	});
 
 	// part 4. angular-velocity calculator init

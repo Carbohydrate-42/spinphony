@@ -11,12 +11,44 @@ pub struct VoltageModulator {
 }
 
 impl VoltageModulator {
+	/// 相电流死区阈值 /A：`|i|` 小于它时误差按线性过渡，避免过零点附近抖动
+	pub const DEAD_TIME_CURRENT_DEADBAND: f32 = 0.05;
+
 	pub fn new(vbus: f32) -> Self {
 		Self { vbus }
 	}
 
 	pub fn vbus(&self) -> f32 {
 		self.vbus
+	}
+
+	/// 逆变器死区 / 管压降造成的相电压误差。
+	///
+	/// 桥臂死区加上器件压降，使实际相电压偏离指令：相电流流出桥臂（`i > 0`）时
+	/// 实际电压比指令低 `v_dt`，流入时高 `v_dt`：
+	///
+	/// $$
+	/// u_{\text{actual}} = u_{\text{cmd}} - v_{dt} \cdot \operatorname{sign}(i)
+	/// $$
+	///
+	/// 其中 $v_{dt} \approx V_{bus} \cdot t_d / T_{pwm}$（死区时间 / 周期）。
+	/// 传入指令相电压与相电流，返回扣掉该误差后的相电压：
+	///
+	/// - 喂给无感观测器：消掉电压误差引起的反电动势偏差（低反电动势时它直接变成
+	///   角度误差 `2·v_dt/(π·|E|)`）；
+	/// - 喂回调制器：直接补偿输出，让实际相电压贴近指令。
+	pub fn apply_dead_time_compensate(
+		ua: f32,
+		ub: f32,
+		uc: f32,
+		ia: f32,
+		ib: f32,
+		ic: f32,
+		v_dt: f32,
+	) -> (f32, f32, f32) {
+		let deadband = Self::DEAD_TIME_CURRENT_DEADBAND;
+		let correct = |u: f32, i: f32| u - v_dt * (i / deadband).clamp(-1.0, 1.0);
+		(correct(ua, ia), correct(ub, ib), correct(uc, ic))
 	}
 
 	/// 运行时更新母线电压，用于母线电压测量补偿。非法值（非有限或 `<= 0`）会被忽略。

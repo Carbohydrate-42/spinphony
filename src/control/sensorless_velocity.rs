@@ -7,7 +7,7 @@
 //! - [`SensorlessStartupParam::Vf`]：`VoltageFrequencyLauncher` 按速度轨迹拖动，
 //!   电压沿 V/F 曲线随速度上升（`VoltageFrequencyLauncherParam`）；
 //! - [`SensorlessStartupParam::Ipd`]：静止时用 IPD 脉冲注入得到转子初始电角度
-//!   （`InitialPositionDetector`），再以该角度为起点、固定 q 轴电压按速度轨迹强拖；
+//!   （`InitialPositionDetector`），再以该角度为起点、按速度轨迹 + V/F 曲线强拖；
 //! - 其它启动方式（如 HFI）以后按同样方式加一个变体即可；HFI 属于观测器侧注入，
 //!   与这里的“开环强拖到观测器可用”不是同一个结构，需要单独的观测器支持。
 //!
@@ -34,6 +34,9 @@
 use crate::control::initial_position_detect_launcher::{
 	InitialPositionDetector, InitialPositionDetectorInput, InitialPositionDetectorParam,
 };
+use crate::control::interpolation_1d::{
+	Interpolation1D, Interpolation1DParam, InterpolationShape,
+};
 use crate::control::open_loop_velocity::{
 	OpenLoopVelocity, OpenLoopVelocityInput, OpenLoopVelocityParam,
 };
@@ -41,11 +44,11 @@ use crate::control::pos_vel_curr_cascade_controller::{
 	CascadeMode, PosVelCurrCascadeController, PosVelCurrCascadeControllerInput,
 	PosVelCurrCascadeControllerOutput, PosVelCurrCascadeControllerParam,
 };
-use crate::control::interpolation_1d::{Interpolation1D, Interpolation1DParam};
 use crate::control::voltage_frequency_launcher::{
 	VoltageFrequencyLauncher, VoltageFrequencyLauncherParam,
 };
 use crate::core::system::{ResetableSystem, System};
+use crate::filter::low_pass_1_pole::{LowPass1Pole, LowPass1PoleParam};
 use crate::math::angle::Angle;
 use libm::fabsf;
 
@@ -67,6 +70,13 @@ pub struct SensorlessSwitchParam {
 	pub velocity_err_limit: f32,
 	/// 切换判据的低通滤波时间常数 /s（强拖时观测器速度含纹波）；`0` 表示用瞬时值
 	pub switch_filter_tf: f32,
+	/// 交接后 d 轴电流给定的斜坡时长 /s：交接瞬间给定取实测的 d 轴电流（即强拖的
+	/// 磁化电流），再在这么长时间内斜坡到 0。
+	///
+	/// `0` 表示交接就直接置 0。小惯量电机（J ≈ 2e-6 kg·m²）上，交接瞬间把磁化电流
+	/// 一下子清掉会让转矩断档，实测 100 ms 内转速从 30 掉到负数、触发保护；
+	/// 有斜坡时 d 轴电流按电流环的带宽平滑衰减，转矩不断。
+	pub handover_id_ramp_time: f32,
 }
 
 impl Default for SensorlessSwitchParam {
@@ -74,18 +84,17 @@ impl Default for SensorlessSwitchParam {
 		Self {
 			velocity_err_limit: 2.0,
 			switch_filter_tf: 0.1,
+			handover_id_ramp_time: 0.0,
 		}
 	}
 }
 
-/// IPD 启动参数：脉冲注入检测初始角 + 固定 q 轴电压按速度轨迹强拖
+/// IPD 启动参数：脉冲注入检测初始角 + 按速度轨迹 + V/F 曲线强拖
 #[derive(Debug, Clone, Copy, Default)]
 pub struct IpdStartupParam {
 	pub initial_position_detector_param: InitialPositionDetectorParam,
-	/// 强拖阶段的 q 轴电压 /V
-	pub open_loop_voltage: f32,
-	/// 强拖速度斜坡：一维插值（起点 / 终点 / 时长 / 形状）
-	pub trajectory: Interpolation1DParam,
+	/// 强拖阶段的电压 / 速度曲线（与 V/F 启动同一种启动器）
+	pub launcher: VoltageFrequencyLauncherParam,
 }
 
 /// 启动方式
@@ -156,35 +165,26 @@ enum Startup {
 	},
 	Ipd {
 		detector: InitialPositionDetector,
-		trajectory: Interpolation1D,
-		voltage: f32,
+		launcher: VoltageFrequencyLauncher,
 	},
 }
 
 struct InternalState {
 	state: SensorlessVelocityState,
-	/// 切换判据（速度偏差）的滤波值
-	velocity_err_filtered: f32,
 	/// 开环阶段当前的开环速度给定 /(rad/s)
 	open_loop_velocity_ref: f32,
+	/// 交接后 d 轴电流给定的斜坡：交接瞬间创建（实测 d 轴电流 → 0），
+	/// `handover_id_ramp_time <= 0` 时保持 `None`（给定恒 0）
+	handover_id_ramp: Option<Interpolation1D>,
 }
 
 impl InternalState {
 	fn new(state: SensorlessVelocityState) -> Self {
 		Self {
 			state,
-			velocity_err_filtered: 0.0,
 			open_loop_velocity_ref: 0.0,
+			handover_id_ramp: None,
 		}
-	}
-}
-
-/// 一阶低通（切换判据的平均）
-fn lpf_step(value: &mut f32, input: f32, tf: f32, dt: f32) {
-	if tf > 0.0 {
-		*value += dt / (tf + dt) * (input - *value);
-	} else {
-		*value = input;
 	}
 }
 
@@ -196,6 +196,8 @@ pub struct SensorlessVelocity {
 	initial_state: SensorlessVelocityState,
 	cascade: PosVelCurrCascadeController,
 	open_loop_velocity: OpenLoopVelocity,
+	/// 切换判据（观测器速度 − 开环速度）的一阶低通（`switch_filter_tf`）
+	switch_velocity_err_filter: LowPass1Pole,
 	input: SensorlessVelocityInput,
 	state: InternalState,
 	output: SensorlessVelocityOutput,
@@ -208,25 +210,52 @@ impl SensorlessVelocity {
 	}
 
 	/// 闭环：速度 → dq 电流级联，返回 `(ud, uq)`。
+	///
+	/// 交接后的 `handover_id_ramp_time` 内，d 轴电流给定从交接瞬间的实测值斜坡到 0，
+	/// 让强拖的磁化电流按电流环带宽衰减，而不是一下子被清掉。
 	fn update_closed_loop(&mut self, input: SensorlessVelocityInput, dt: f32) -> (f32, f32) {
+		let id_ref = self.handover_id_ref(dt);
 		self.cascade
-			.set_input(PosVelCurrCascadeControllerInput::for_velocity(
-				input.velocity_ref,
-				input.position_meas,
-				input.velocity_meas,
-				input.current_d_meas,
-				input.current_q_meas,
-			));
+			.set_input(self.closed_loop_input(input, id_ref));
 		self.cascade.update(dt);
 		let output = self.cascade.output();
 		(output.ud, output.uq)
 	}
 
+	/// 当前 d 轴电流给定 /A（斜坡未启动 / 不需要斜坡时为 0）
+	fn handover_id_ref(&mut self, dt: f32) -> f32 {
+		match &mut self.state.handover_id_ramp {
+			Some(ramp) => {
+				ramp.update(dt);
+				ramp.output()
+			}
+			None => 0.0,
+		}
+	}
+
+	/// 级联输入：dq 电流按约定取观测器坐标系的值，d 轴电流给定由调用方给
+	fn closed_loop_input(
+		&self,
+		input: SensorlessVelocityInput,
+		id_ref: f32,
+	) -> PosVelCurrCascadeControllerInput {
+		let mut cascade_input = PosVelCurrCascadeControllerInput::for_velocity(
+			input.velocity_ref,
+			input.position_meas,
+			input.velocity_meas,
+			input.current_d_meas,
+			input.current_q_meas,
+		);
+		cascade_input.current_d_ref = id_ref;
+		cascade_input
+	}
+
 	/// 强拖轨迹是否已走完
 	fn drag_finished(&self) -> bool {
 		match &self.startup {
-			Startup::Vf { launcher } => launcher.finished(),
-			Startup::Ipd { trajectory, .. } => trajectory.finished(),
+			Startup::Vf { launcher } | Startup::Ipd { launcher, .. } => {
+				launcher.finished()
+			}
 		}
 	}
 
@@ -234,18 +263,10 @@ impl SensorlessVelocity {
 	/// 返回 `(uq, theta)`。
 	fn update_open_loop(&mut self, dt: f32) -> (f32, f32) {
 		let (velocity, uq) = match &mut self.startup {
-			Startup::Vf { launcher } => {
+			Startup::Vf { launcher } | Startup::Ipd { launcher, .. } => {
 				launcher.update(dt);
 				let out = launcher.output();
 				(out.velocity, out.uq)
-			}
-			Startup::Ipd {
-				trajectory,
-				voltage,
-				..
-			} => {
-				trajectory.update(dt);
-				(trajectory.output(), *voltage)
 			}
 		};
 		self.state.open_loop_velocity_ref = velocity;
@@ -260,15 +281,10 @@ impl SensorlessVelocity {
 		(open_loop.uq, open_loop.theta)
 	}
 
-	/// IPD 阶段：推进检测器；完成后把检测角作为强拖起始电角度并启动强拖轨迹。
+	/// IPD 阶段：推进检测器；完成后把检测角作为强拖起始电角度并开始强拖。
 	fn update_initial_position(&mut self, dt: f32) {
 		let input = self.input;
-		if let Startup::Ipd {
-			detector,
-			trajectory,
-			..
-		} = &mut self.startup
-		{
+		if let Startup::Ipd { detector, .. } = &mut self.startup {
 			detector.set_input(InitialPositionDetectorInput {
 				current_d: input.current_d_meas,
 				current_q: input.current_q_meas,
@@ -280,7 +296,6 @@ impl SensorlessVelocity {
 				if let Some(angle) = detector.electrical_angle() {
 					self.open_loop_velocity.set_electrical_angle(angle);
 				}
-				trajectory.start();
 				self.state.state = SensorlessVelocityState::OpenLoop;
 			}
 
@@ -310,15 +325,11 @@ impl SensorlessVelocity {
 		let (ud, uq, theta) = match self.state.state {
 			SensorlessVelocityState::OpenLoop => {
 				let velocity_err = input.velocity_meas - self.state.open_loop_velocity_ref;
-				lpf_step(
-					&mut self.state.velocity_err_filtered,
-					velocity_err,
-					self.switch_param.switch_filter_tf,
-					dt,
-				);
+				self.switch_velocity_err_filter.set_input(velocity_err);
+				self.switch_velocity_err_filter.update(dt);
 
 				if self.drag_finished()
-					&& fabsf(self.state.velocity_err_filtered)
+					&& fabsf(self.switch_velocity_err_filter.output())
 						<= self.switch_param.velocity_err_limit
 				{
 					// 无扰交接：开环电压矢量换算到观测器坐标系后交给级联
@@ -329,6 +340,24 @@ impl SensorlessVelocity {
 						uq_open_loop,
 						Angle::diff(theta_open_loop, theta_smo),
 					);
+					// d 轴电流给定从交接瞬间的实测值开始（与反推状态自洽），再按
+					// `handover_id_ramp_time` 斜坡到 0（`Interpolation1D`，线性）
+					let id_start = input.current_d_meas;
+					self.state.handover_id_ramp =
+						if self.switch_param.handover_id_ramp_time > 0.0 {
+							let mut ramp = Interpolation1D::new(Interpolation1DParam {
+								value_start: id_start,
+								value_end: 0.0,
+								duration: self.switch_param.handover_id_ramp_time,
+								shape: InterpolationShape::Linear,
+							});
+							ramp.start();
+							Some(ramp)
+						} else {
+							None
+						};
+					self.cascade
+						.set_input(self.closed_loop_input(input, id_start));
 					self.cascade.set_state_by_output(
 						PosVelCurrCascadeControllerOutput {
 							ud: ud_smo,
@@ -359,18 +388,16 @@ impl SensorlessVelocity {
 	fn reset_state(&mut self) {
 		self.cascade.reset();
 		self.open_loop_velocity.reset();
+		self.switch_velocity_err_filter.reset();
 		match &mut self.startup {
 			Startup::Vf { launcher } => {
 				launcher.reset();
 				launcher.launch();
 			}
-			Startup::Ipd {
-				detector,
-				trajectory,
-				..
-			} => {
+			Startup::Ipd { detector, launcher } => {
 				detector.reset();
-				trajectory.reset();
+				launcher.reset();
+				launcher.launch();
 			}
 		}
 		self.input = SensorlessVelocityInput::default();
@@ -408,8 +435,11 @@ impl System for SensorlessVelocity {
 					detector: InitialPositionDetector::new(
 						ipd.initial_position_detector_param,
 					),
-					trajectory: Interpolation1D::new(ipd.trajectory),
-					voltage: ipd.open_loop_voltage,
+					launcher: {
+						let mut launcher = VoltageFrequencyLauncher::new(ipd.launcher);
+						launcher.launch();
+						launcher
+					},
 				},
 				SensorlessVelocityState::InitialPosition,
 			),
@@ -423,6 +453,9 @@ impl System for SensorlessVelocity {
 			cascade,
 			open_loop_velocity: OpenLoopVelocity::new(OpenLoopVelocityParam {
 				pole_pairs: param.pole_pairs,
+			}),
+			switch_velocity_err_filter: LowPass1Pole::new(LowPass1PoleParam {
+				tf: param.switch_param.switch_filter_tf.max(0.0),
 			}),
 			input: SensorlessVelocityInput::default(),
 			state: InternalState::new(initial_state),

@@ -12,7 +12,6 @@
 //!
 //! 观测器参数与 `examples/stm32h743iit6-embedfire-motor-control` 的实测配置一致。
 
-use spinphony::control::pid_controller::PIDControllerParam;
 use spinphony::core::system::System;
 use spinphony::domain::MotorParam;
 use spinphony::math::angle::Angle;
@@ -121,16 +120,9 @@ fn observer_param(rs: f32, ls: f32) -> AngleObserverParam {
 	motor.ls = ls;
 	AngleObserverParam {
 		sliding_mode_back_emf_param: SlidingModeBackEmfParam::for_motor(&motor, 0.001),
-		phase_lock_loop_angle_observer_param: PhaseLockLoopAngleObserverParam {
-			pid_param: PIDControllerParam {
-				kp: 521.0,
-				ki: 40000.0,
-				kd: 0.0,
-				output_limit: Some(2000.0),
-				integral_limit: Some(2000.0),
-			},
-			lpf_tf: 0.0008,
-		},
+		phase_lock_loop_angle_observer_param: PhaseLockLoopAngleObserverParam::from_bandwidth(
+			30.0, 1.0, 0.0008,
+		),
 	}
 }
 
@@ -149,16 +141,9 @@ fn observer_param_explicit(
 			smo_limit,
 			lpf_tf: 0.001,
 		},
-		phase_lock_loop_angle_observer_param: PhaseLockLoopAngleObserverParam {
-			pid_param: PIDControllerParam {
-				kp: 521.0,
-				ki: 40000.0,
-				kd: 0.0,
-				output_limit: Some(2000.0),
-				integral_limit: Some(2000.0),
-			},
-			lpf_tf: 0.0008,
-		},
+		phase_lock_loop_angle_observer_param: PhaseLockLoopAngleObserverParam::from_bandwidth(
+			30.0, 1.0, 0.0008,
+		),
 	}
 }
 

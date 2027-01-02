@@ -362,6 +362,7 @@ fn vf_startup(
 
 fn switch_param(velocity_err_limit: f32, switch_filter_tf: f32) -> SensorlessSwitchParam {
 	SensorlessSwitchParam {
+		handover_id_ramp_time: 0.0,
 		velocity_err_limit,
 		switch_filter_tf,
 	}
@@ -578,8 +579,11 @@ fn ipd_sensorless_controller() -> SensorlessVelocity {
 				sample_count: 3,
 				..Default::default()
 			},
-			open_loop_voltage: 0.0,
-			trajectory: interp_param(0.0, 0.0, 0.0, InterpolationShape::Linear),
+			launcher: VoltageFrequencyLauncherParam {
+				trajectory: interp_param(0.0, 0.0, 0.0, InterpolationShape::Linear),
+				v_f_ratio: 0.0,
+				voltage_boost: 0.0,
+			},
 		}),
 		switch_param(0.05, 0.0),
 	)
