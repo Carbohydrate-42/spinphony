@@ -101,7 +101,7 @@ pub async fn motor_0_no_angle_sensor_control(
 						loop_dividers: Default::default(),
 					},
 				}
-			}),
+			),
 		}
 	);
 
